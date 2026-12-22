@@ -1,0 +1,49 @@
+{
+  "name": "owens-game-hub",
+  "productName": "Owen's Game Hub",
+  "version": "1.0.0",
+  "description": "One place to launch every game Owen and Jack have made.",
+  "author": "Owen",
+  "license": "MIT",
+  "private": true,
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"tests/*.test.js\"",
+    "dist": "electron-builder --win"
+  },
+  "devDependencies": {
+    "@fontsource-variable/archivo": "^5.3.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.owen.gamehub",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "publish": null,
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.ico",
+      "executableName": "OwensGameHub",
+      "artifactName": "Owens-Game-Hub-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Owen's Game Hub",
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

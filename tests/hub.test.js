@@ -1,0 +1,158 @@
+// npm test
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const games = require('../src/main/catalog');
+const { detectAll, scan, pick, fits, parseUninstall } = require('../src/main/detect');
+const { serve, launch, clash, findPython, cleanEnv } = require('../src/main/launcher');
+const { Store } = require('../src/main/store');
+const { install } = require('../src/main/installer');
+
+const made = [];
+const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-test-')); made.push(d); return d; };
+test.after(() => { for (const d of made) fs.rmSync(d, { recursive: true, force: true }); });
+const put = (root, rel, text = 'x') => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f; };
+const G = (id) => games.find((g) => g.id === id);
+
+test('every game has everything the hub needs', () => {
+  const ids = new Set();
+  for (const g of games) {
+    assert.ok(!ids.has(g.id), g.id + ' is listed twice'); ids.add(g.id);
+    for (const k of ['title', 'tagline', 'about', 'genre']) assert.ok(g[k], `${g.id}.${k}`);
+    for (const k of ['color', 'accent']) assert.match(g[k], /^#[0-9A-F]{6}$/i);
+    assert.ok(['owen', 'jack'].includes(g.by));
+    assert.ok(g.controls.length && g.controls.every((c) => c.length === 2));
+    assert.ok(g.kind === 'roblox' ? /^\d+$/.test(g.place) : g.find, g.id + ' needs a way to be found');
+    for (const f of [`${g.id}.webm`, `${g.id}-s.webm`, `${g.id}.webp`]) assert.ok(fs.existsSync(path.join(__dirname, '../assets/previews', f)), f);
+    if (g.find?.exe && g.get && !g.get.source) assert.ok(g.get.asset instanceof RegExp);
+  }
+});
+
+test('finds games in folders and ignores lookalikes', async () => {
+  const root = tmp();
+  const traffic = put(root, 'a/traffic/traffic.py'); put(root, 'a/traffic/game/app.py'); put(root, 'a/traffic/requirements.txt');
+  put(root, 'b/not the game/traffic.py');
+  put(root, 'c/node_modules/BinDay.exe'); const bin = put(root, 'c/dist/BinDay.exe');
+  put(root, 'k1/index.html', '<title>Unity Web Player | SkyHopParty</title>');
+  const kart = put(root, 'k2/index.html', '<title>Unity Web Player | KartRacer</title>');
+  const r = await scan([G('traffic'), G('bin-day'), G('island-kart-rush'), G('drone-sim')], [{ dir: root }]);
+  assert.deepStrictEqual(r.found, { traffic, 'bin-day': bin, 'island-kart-rush': kart });
+});
+
+test('prefers the finished, newest copy', async () => {
+  const root = tmp();
+  const raw = put(root, 'dist/win-unpacked/Drone Sim.exe'); const old = put(root, 'one/DroneSim.exe'); const good = put(root, 'two/DroneSim.exe');
+  fs.utimesSync(old, 1000, 1000); fs.utimesSync(raw, 9e8, 9e8 + 9999); fs.utimesSync(good, 9e8, 9e8);
+  assert.strictEqual(await pick(G('drone-sim'), [raw, old, good]), good);
+});
+
+test('uses a remembered place, and looks again when the game has moved', async () => {
+  const root = tmp();
+  const f = put(root, 'x/BinDay.exe');
+  const settings = { paths: {}, folders: [], gamesDir: root };
+  const a = await detectAll({ games: [G('bin-day')], settings, cache: { 'bin-day': f }, readLink: () => ({}), deep: false });
+  assert.deepStrictEqual(a.result['bin-day'], { path: f, how: 'remembered' });
+  const b = await detectAll({ games: [G('bin-day')], settings, cache: { 'bin-day': f + '.gone' }, readLink: () => ({}), deep: false });
+  assert.notStrictEqual(b.result['bin-day']?.how, 'remembered');
+  const c = await detectAll({ games: [G('bin-day')], settings: { ...settings, paths: { 'bin-day': f } }, cache: {}, readLink: () => ({}), deep: false });
+  assert.strictEqual(c.result['bin-day'].how, 'chosen');
+});
+
+test('reads Windows\' installed apps list', () => {
+  const apps = parseUninstall('\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\X\\abc\r\n    DisplayName    REG_SZ    51 Mimi Games 1.0.65\r\n    DisplayIcon    REG_SZ    E:\\51 mimi games\\51 Mimi Games.exe,0\r\n\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\X\\nothing\r\n');
+  assert.strictEqual(apps.length, 1);
+  assert.ok(G('mimi-51').find.installed.test(apps[0].DisplayName));
+  assert.ok(!G('mimi-51').find.installed.test('151 Mimi Games'));
+  assert.strictEqual(apps[0].DisplayIcon, 'E:\\51 mimi games\\51 Mimi Games.exe,0');
+});
+
+test('the web game server only serves the game folder', async () => {
+  const root = tmp();
+  put(root, 'secret.txt', 'secret'); put(root, 'game/index.html', '<b>hi</b>'); put(root, 'game-2/x.txt', 'other');
+  const s = await serve(path.join(root, 'game'), 0);
+  const get = (p) => new Promise((ok) => http.get({ host: '127.0.0.1', port: s.address().port, path: p }, (r) => { let t = ''; r.on('data', (d) => (t += d)); r.on('end', () => ok([r.statusCode, t])); }));
+  assert.deepStrictEqual(await get('/'), [200, '<b>hi</b>']);
+  for (const p of ['/../secret.txt', '/..%2fsecret.txt', '/..%5csecret.txt', '/..%2fgame-2%2fx.txt', '/%', '/nope']) {
+    const [code, body] = await get(p);
+    assert.ok(code >= 400, `${p} gave ${code}`); assert.ok(!/secret|other/.test(body));
+  }
+  assert.strictEqual(s.address().address, '127.0.0.1');
+  s.close();
+});
+
+test('runs a Python game with its own command, and reports how it ended', async () => {
+  const dir = tmp();
+  const py = put(dir, 'traffic.py', 'import sys\nopen("ran.txt","w").write("yes")\nprint("oh no")\nsys.exit(3)');
+  const g = { ...G('traffic'), python: { script: 'traffic.py', needs: [] } };
+  const { done } = await launch(g, py, { settings: {}, logDir: path.join(dir, 'logs') });
+  const end = await done;
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'ran.txt'), 'utf8'), 'yes');
+  assert.deepStrictEqual(end, { code: 3, crashed: true, tail: 'oh no' });
+});
+
+test('says what is wrong when a game cannot start', async () => {
+  await assert.rejects(launch(G('bin-day'), 'C:\\nope\\BinDay.exe', { settings: {} }), (e) => e.fix === 'locate');
+  const dir = tmp(); const f = put(dir, 'traffic.py');
+  await assert.rejects(launch({ ...G('traffic'), python: { script: 'traffic.py', needs: ['no_such_addon_xyz'] } }, f, { settings: {}, logDir: dir }), (e) => e.fix === 'addons' && /no_such_addon_xyz/.test(e.message));
+});
+
+test('settings survive a restart and a damaged file', () => {
+  const dir = tmp();
+  const s = new Store(dir);
+  s.data.settings.volume = 0.2; s.played('traffic'); s.played('traffic', 61.4); s.flush();
+  const again = new Store(dir);
+  assert.strictEqual(again.data.settings.volume, 0.2);
+  assert.strictEqual(again.data.settings.worlds, 'all');
+  assert.deepStrictEqual([again.data.stats.traffic.plays, again.data.stats.traffic.seconds], [1, 61]);
+  fs.writeFileSync(path.join(dir, 'hub.json'), '{oops');
+  assert.strictEqual(new Store(dir).data.settings.volume, 0.6);
+});
+
+test('games do not inherit the hub\'s own Electron settings', () => {
+  process.env.ELECTRON_RUN_AS_NODE = '1';
+  assert.ok(!('ELECTRON_RUN_AS_NODE' in cleanEnv())); assert.ok('PATH' in cleanEnv() || 'Path' in cleanEnv());
+  delete process.env.ELECTRON_RUN_AS_NODE;
+});
+
+test('a game Windows won\'t start directly is opened like a double-click', async () => {
+  const exe = put(tmp(), 'TagGame.exe', 'not really a program');
+  const opened = [];
+  const ctx = (said) => ({ settings: {}, logDir: tmp(), shell: { openPath: async (f) => { opened.push(f); return said; } } });
+  assert.deepStrictEqual(await launch(G('tag-game'), exe, ctx('')), { done: null });
+  assert.deepStrictEqual(opened, [exe]);
+  await assert.rejects(launch(G('tag-game'), exe, ctx('refused')), (e) => e.fix === 'folder' && /Tag Game/.test(e.message));
+});
+
+test('100 and 200 Mimi Games can\'t be open together', () => {
+  const open = new Set(['mimi-100']);
+  assert.strictEqual(clash(G('mimi-200'), games, (id) => open.has(id)).id, 'mimi-100');
+  assert.strictEqual(clash(G('mimi-100'), games, (id) => open.has(id)), null);
+  assert.strictEqual(clash(G('traffic'), games, (id) => open.has(id)), null);
+});
+
+test('installs a missing game from GitHub, then finds it', async (t) => {
+  const src = tmp(), root = tmp();
+  put(src, 'TagGame.exe', 'a game'); fs.mkdirSync(path.join(src, 'TagGame_Data'));
+  const zip = path.join(root, 'made.zip');
+  execFileSync(path.join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-a', '-cf', zip, '-C', src, 'TagGame.exe', 'TagGame_Data']);
+  const bytes = fs.readFileSync(zip);
+  let sum = crypto.createHash('sha256').update(bytes).digest('hex');
+  t.mock.method(global, 'fetch', async (url) => (/releases\/latest$/.test(url)
+    ? Response.json({ tag_name: 'v1', assets: [{ name: 'TagGame-Windows.zip', size: bytes.length, digest: 'sha256:' + sum, browser_download_url: 'https://github.com/x/y/TagGame-Windows.zip' }] })
+    : new Response(bytes, { headers: { 'content-length': String(bytes.length) } })));
+  const steps = [];
+  const { dir, setup } = await install(G('tag-game'), path.join(root, 'games'), (p) => steps.push(p.step));
+  assert.strictEqual(setup, null);
+  assert.strictEqual(steps.at(-1), 'unpack');
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['TagGame.exe', 'TagGame_Data']);
+  assert.strictEqual((await scan([G('tag-game')], [{ dir: path.join(root, 'games') }])).found['tag-game'], path.join(dir, 'TagGame.exe'));
+  sum = '0'.repeat(64); // a download that doesn't match what GitHub promised is thrown away
+  const copy = { ...G('tag-game'), id: 'tag-game-2' };
+  await assert.rejects(install(copy, path.join(root, 'games'), () => {}), /damaged/);
+  assert.deepStrictEqual(fs.readdirSync(path.join(root, 'games', 'tag-game-2')), []);
+});

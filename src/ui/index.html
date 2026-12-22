@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; font-src 'self'">
+<title>Owen's Game Hub</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="flood" aria-hidden="true"></canvas>
+<canvas id="bits" aria-hidden="true"></canvas>
+
+<svg width="0" height="0" class="defs" aria-hidden="true"><defs>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.2v15.6c0 .9 1 1.5 1.8 1l12-7.8c.7-.5.7-1.5 0-2l-12-7.8C8 2.7 7 3.3 7 4.200z" fill="currentColor"/></symbol>
+  <symbol id="i-get" viewBox="0 0 24 24"><path d="M12 3v11m0 0 4.5-4.500M12 14 7.5 9.500M4 19.500h16" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="15.5" cy="7" r="2.7" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="8.5" cy="17" r="2.7" fill="none" stroke="currentColor" stroke-width="2.6"/></symbol>
+  <symbol id="i-find" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.2" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="m15.5 15.5 5 5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/></g></symbol>
+</defs></svg>
+
+<header class="bar">
+  <p class="brand">Owen's Game Hub</p>
+  <nav class="views" aria-label="Views">
+    <button id="nav-home" aria-pressed="true">One at a time</button>
+    <button id="nav-all" aria-pressed="false">All games</button>
+  </nav>
+  <button id="open-settings" class="icon" aria-label="Settings" title="Settings"><svg><use href="#i-gear"/></svg></button>
+</header>
+
+<main id="home">
+  <section class="copy" aria-live="polite">
+    <p class="maker" id="maker"></p>
+    <h1 id="title"></h1>
+    <p class="tagline" id="tagline"></p>
+    <p class="about" id="about"></p>
+    <div class="actions">
+      <button id="launch" class="launch"><svg><use href="#i-play"/></svg><span id="launch-label">Launch</span><i id="launch-fill" aria-hidden="true"></i></button>
+      <button id="open-help" class="second">How to play</button>
+      <button id="open-options" class="icon big" aria-label="Game options" title="Game options"><svg><use href="#i-dots"/></svg></button>
+    </div>
+    <p class="status" id="status"></p>
+  </section>
+  <section class="world" id="world" aria-hidden="true"><div class="tilt" id="tilt"></div></section>
+</main>
+
+<section id="all" hidden aria-label="All games"><div class="cards" id="cards"></div></section>
+
+<footer class="shelf">
+  <div class="tools">
+    <div class="chips" id="chips" role="group" aria-label="Show"></div>
+    <label class="search"><svg><use href="#i-find"/></svg><input id="search" type="search" placeholder="Find a game" autocomplete="off" spellcheck="false" aria-label="Find a game"></label>
+    <p class="pad" id="pad" hidden><b>A</b> Launch <b>Y</b> How to play <b>X</b> All games</p>
+  </div>
+  <div class="row" id="row"></div>
+</footer>
+
+<div id="veil" hidden></div>
+<aside id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+  <header><h2 id="sheet-title"></h2><button id="sheet-close" class="icon" aria-label="Close"><svg><use href="#i-close"/></svg></button></header>
+  <div id="sheet-body"></div>
+</aside>
+
+<div id="starting" hidden aria-live="assertive"><div class="start-world" id="start-world"></div><p id="start-text"></p></div>
+<div id="toast" role="alert" hidden><p id="toast-text"></p><button id="toast-act" hidden></button><button id="toast-close" class="icon" aria-label="Dismiss"><svg><use href="#i-close"/></svg></button></div>
+
+<script src="effects.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
