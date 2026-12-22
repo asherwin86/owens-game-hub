@@ -175,6 +175,15 @@ function sceneFor(g, from, calm) {
   };
 }
 
+// Windows brings the taskbar up over a full-screen hub while another window is in use.
+// This tells the page how tall it is, so the game names can move up out from under it.
+function taskbar() {
+  if (!win || win.isDestroyed()) return;
+  const { bounds, workArea } = screen.getDisplayMatching(win.getBounds());
+  const tall = bounds.y + bounds.height - workArea.y - workArea.height;
+  send('taskbar', win.isFullScreen() && !win.isFocused() ? Math.max(0, tall) : 0);
+}
+
 function createWindow() {
   const s = store.data;
   win = new BrowserWindow({
@@ -189,6 +198,8 @@ function createWindow() {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('close', () => { if (!win.isFullScreen() && !win.isMinimized()) { store.data.bounds = win.getNormalBounds(); } store.flush(); });
   win.on('closed', () => { win = null; });
+  for (const ev of ['focus', 'blur', 'enter-full-screen', 'leave-full-screen', 'restore']) win.on(ev, taskbar);
+  win.webContents.on('did-finish-load', taskbar);
   for (const ev of ['enter-full-screen', 'leave-full-screen']) win.on(ev, () => { store.data.settings.fullscreen = win.isFullScreen(); store.save(); push(); });
   if (process.env.HUB_DEVTOOLS) win.webContents.openDevTools({ mode: 'detach' });
 }

@@ -129,6 +129,7 @@ function paintButton() {
   $('launch-fill').style.transform = `scaleX(${g.installing && p?.total ? p.got / p.total : 0})`;
   $('status').textContent = statusText(g);
 }
+let arriving = null;
 function paintGame(first) {
   const g = game();
   const ink = inkOn(g.color);
@@ -150,9 +151,8 @@ function paintGame(first) {
   paintButton();
   const box = $('tilt');
   for (const old of box.querySelectorAll('.toy:not(.out)')) { old.classList.replace('in', 'out') || old.classList.add('out'); setTimeout(() => old.remove(), 300); }
-  const t = toy(g.id, true);
-  t.classList.add('in');
-  setTimeout(() => box.append(t), first ? 0 : 130);
+  clearTimeout(arriving); // still on its way when you moved on again: it would turn up late and stay behind this one
+  arriving = setTimeout(() => { const t = toy(g.id, true); t.classList.add('in'); box.append(t); }, first ? 0 : 130);
   if (!g.ready && g.canInstall && !sizes[g.id]) hub.installInfo(g.id).then((i) => { if (i?.size) { sizes[g.id] = i; if (pick === g.id) paintButton(); } });
 }
 
@@ -507,6 +507,7 @@ function refresh(open) {
 hub.on('state', (s) => { if (S) update(s); });
 const covered = (on) => { Effects.rest(on); for (const v of $('starting').querySelectorAll('video')) on ? v.pause() : v.play().catch(() => {}); };
 hub.on('covered', covered);
+hub.on('taskbar', (tall) => document.documentElement.style.setProperty('--under', `${tall}px`));
 hub.on('update', (u) => { if (S) onUpdate(u); });
 hub.on('progress', (p) => { progress[p.id] = p; if (p.id === pick) paintButton(); });
 hub.on('ended', ({ id, crashed, tail }) => { if (crashed) oops(`${game(id).title} closed right after it started.${tail ? ` It said: ${tail}` : ''}`, ['Open folder', () => hub.openFolder(id)]); });
