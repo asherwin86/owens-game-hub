@@ -36,8 +36,11 @@ h2 { font-size: clamp(28px, 3.6vw, 50px); text-wrap: balance; }
 .block > p { margin-top: 8px; font-size: 18px; max-width: 60ch; }
 
 .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 28px; }
-.tile { display: flex; flex-direction: column; height: 100%; padding: 0 20px 20px; border-radius: 24px; background: var(--c); color: var(--k); text-decoration: none; transition: transform .3s var(--spring); }
-.tile:hover { transform: translateY(-5px); }
+.tile { display: flex; flex-direction: column; padding: 0 20px 14px; border-radius: 24px; background: var(--c); color: var(--k); }
+.tile a { display: grid; place-items: center; min-height: 46px; border-radius: 14px; font-size: 15.5px; font-weight: 750; text-align: center; text-underline-offset: 3px; }
+.tile .chrome { margin-top: 12px; background: var(--k); color: var(--c); font-weight: 850; text-decoration: none; transition: transform .25s var(--spring); }
+.tile .chrome:hover { transform: scale(1.04); }
+.tile a:focus-visible { outline-color: var(--k); }
 .tile .world { width: min(100%, 230px); margin: 0 auto -8px; }
 .tile strong { font-size: 21px; }
 .tile > span:not(.world) { margin: 6px 0 12px; font-size: 15.5px; line-height: 1.35; }
@@ -57,7 +60,9 @@ footer { padding: 26px var(--gut) 34px; font-size: 15.5px; font-weight: 600; }
   header { grid-template-columns: 1fr; gap: 10px; } #share { grid-column: 1; grid-row: auto; justify-self: start; margin-top: 6px; min-height: 48px; padding: 0 20px; }
   .panels { grid-template-columns: 1fr; } .panel { grid-template-columns: 1fr 42%; align-content: center; align-items: center; gap: 4px; min-height: 0; padding: 24px 6px 24px var(--gut); } .panel .world { order: 2; --grow: 1.5; width: 100%; margin: 0; }
   .words strong { font-size: 29px; } .words > span { font-size: 16.5px; } .words em { font-size: 14px; } .go { min-height: 54px; font-size: 19px; }
-  .tiles { gap: 12px; } .tile { padding: 0 14px 16px; border-radius: 20px; } .tile strong { font-size: 17.5px; } .tile > span:not(.world) { font-size: 14.5px; }
+  .tiles { gap: 12px; } .tile { padding: 0 14px 12px; border-radius: 20px; } .tile strong { font-size: 17.5px; } .tile > span:not(.world) { font-size: 14.5px; }
   .chips { grid-template-columns: repeat(2, 1fr); gap: 12px; } .button { width: 100%; padding: 0 16px; }
 }
+/* phones and tablets use the Roblox app: playing in the browser needs a computer */
+@media (hover: none) and (pointer: coarse) { .tile .chrome, .computer { display: none; } .tile .app { margin-top: 12px; background: var(--k); color: var(--c); text-decoration: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
