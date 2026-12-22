@@ -7,7 +7,12 @@ One place to launch every game Owen and Jack have made.
 - Pick a game with the mouse, the arrow keys or a controller. Enter (or A) launches it.
 - The **...** button on a game lets you change who made it, hide it, or show the hub where it is.
 
-## Run it
+## Download
+
+Get **Owens-Game-Hub-Setup-1.0.0.exe** from the [latest release](https://github.com/asherwin86/owens-game-hub/releases/latest) and open it. It's for Windows.
+The installer isn't code-signed, so Windows may say "Windows protected your PC". Press **More info**, then **Run anyway**.
+
+## Run it from the code
 
     npm install
     npm start
@@ -16,7 +21,7 @@ One place to launch every game Owen and Jack have made.
 
     npm run dist
 
-The installer lands in `dist`. It isn't code-signed, so Windows may show a "Windows protected your PC" message on other computers.
+The installer lands in `dist`.
 
 ## Add a game
 
