@@ -12,6 +12,7 @@ const DEFAULTS = {
     onLaunch: 'minimise',     // 'minimise' | 'stay' | 'close'
     fullscreen: false,
     startWithWindows: false,
+    updates: true,            // keep the hub itself up to date
     gamesDir: '',             // where Install puts games
     folders: [],              // extra places to look
     paths: {},                // game id -> place you picked yourself

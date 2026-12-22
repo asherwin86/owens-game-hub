@@ -7,6 +7,7 @@ const { Store } = require('./store');
 const { detectAll, robloxReady, fits } = require('./detect');
 const { launch, clash, installAddons } = require('./launcher');
 const installer = require('./installer');
+const { makeUpdater } = require('./updater');
 
 if (process.env.HUB_DATA) app.setPath('userData', path.resolve(process.env.HUB_DATA)); // used by the tests
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -17,7 +18,7 @@ const SHOTS = fs.readdirSync(path.join(__dirname, '../../assets/shots')).sort();
 const byId = new Map(games.map((g) => [g.id, g]));
 const running = new Map();     // id -> { since }
 const installs = new Map();    // id -> AbortController
-let store, win, places = {}, roblox = false, scanning = null;
+let store, win, places = {}, roblox = false, scanning = null, updater = null;
 
 const send = (ch, data) => { if (win && !win.isDestroyed()) win.webContents.send(ch, data); };
 
@@ -31,14 +32,14 @@ function view(g) {
     ready: g.kind === 'roblox' ? roblox : !!at,
     path: at?.path || null, how: at?.how || null,
     shots: SHOTS.filter((f) => f.startsWith(g.id + '-')),
-    canInstall: !!g.get, place: g.place || null,
+    canInstall: !!g.get, needs: g.needs || null, place: g.place || null,
     stats: s.stats[g.id] || null,
     running: running.get(g.id)?.since || null,
     installing: installs.has(g.id),
     hidden: s.settings.hidden.includes(g.id),
   };
 }
-const snapshot = () => ({ games: games.map(view), settings: store.data.settings, last: store.data.last, version: app.getVersion(), scanning: !!scanning });
+const snapshot = () => ({ games: games.map(view), settings: store.data.settings, last: store.data.last, version: app.getVersion(), update: updater?.state() || null, scanning: !!scanning });
 const push = () => send('state', snapshot());
 
 function look({ fresh = false } = {}) {
@@ -131,7 +132,7 @@ function createWindow() {
 const SETTING = {
   worlds: (v) => ['all', 'picked', 'off'].includes(v), effects: (v) => typeof v === 'boolean', sound: (v) => typeof v === 'boolean',
   volume: (v) => typeof v === 'number' && v >= 0 && v <= 1, onLaunch: (v) => ['minimise', 'stay', 'close'].includes(v),
-  fullscreen: (v) => typeof v === 'boolean', startWithWindows: (v) => typeof v === 'boolean',
+  fullscreen: (v) => typeof v === 'boolean', startWithWindows: (v) => typeof v === 'boolean', updates: (v) => typeof v === 'boolean',
 };
 const pickFolder = async (title, defaultPath) => {
   const r = await dialog.showOpenDialog(win, { title, defaultPath, properties: ['openDirectory', 'createDirectory'] });
@@ -148,6 +149,7 @@ const api = {
     store.data.settings[key] = value;
     if (key === 'fullscreen') win.setFullScreen(value);
     if (key === 'startWithWindows' && app.isPackaged) app.setLoginItemSettings({ openAtLogin: value });
+    if (key === 'updates') updater?.schedule();
     store.save();
     push();
     return true;
@@ -223,6 +225,8 @@ const api = {
   resetStats: () => { store.data.stats = {}; store.save(); push(); },
   ink: (color) => { if (/^#[0-9a-f]{6}$/i.test(color)) win?.setTitleBarOverlay({ color: '#00000000', symbolColor: color, height: 52 }); },
   quit: () => win?.close(),
+  checkUpdate: () => updater?.check('you') || null,
+  restartUpdate: () => updater?.restart(),
 };
 
 app.on('second-instance', () => {
@@ -244,6 +248,13 @@ app.whenReady().then(() => {
       if (!win || e.sender !== win.webContents) throw new Error('not allowed');
       return fn(...args);
     });
+  }
+  if (app.isPackaged) { // the installed app only; there's nothing to update when running from the code
+    const { autoUpdater } = require('electron-updater');
+    const port = Number(process.env.HUB_UPDATE_PORT); // the tests serve a pretend release from this computer
+    if (port) autoUpdater.setFeedURL({ provider: 'generic', url: `http://127.0.0.1:${port}/` });
+    updater = makeUpdater(autoUpdater, { onChange: (s) => send('update', s), isOn: () => store.data.settings.updates });
+    setTimeout(() => updater.schedule(), 5000);
   }
   createWindow();
   look();

@@ -9,8 +9,9 @@ One place to launch every game Owen and Jack have made.
 
 ## Download
 
-Get **Owens-Game-Hub-Setup-1.0.0.exe** from the [latest release](https://github.com/asherwin86/owens-game-hub/releases/latest) and open it. It's for Windows.
+Get **Owens-Game-Hub-Setup** from the [latest release](https://github.com/asherwin86/owens-game-hub/releases/latest) and open it. It's for Windows.
 The installer isn't code-signed, so Windows may say "Windows protected your PC". Press **More info**, then **Run anyway**.
+After that the hub keeps itself up to date. You can turn that off in Settings.
 
 ## Run it from the code
 
@@ -22,6 +23,13 @@ The installer isn't code-signed, so Windows may say "Windows protected your PC".
     npm run dist
 
 The installer lands in `dist`.
+
+## Release a new version
+
+1. Raise `version` in `package.json`, then run `npm test` and `npm run dist`.
+2. Make a GitHub release called `v<version>` and attach three files from `dist`: the `Setup` exe, its `.blockmap`, and `latest.yml`.
+
+Hubs that are already installed find it by themselves. The `game-downloads` release holds zips for games that don't have a download of their own, so leave that one there and never mark it as the latest.
 
 ## Add a game
 

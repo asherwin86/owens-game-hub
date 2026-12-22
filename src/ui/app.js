@@ -94,7 +94,7 @@ function statusText(g) {
   if (!g.ready) {
     if (S.scanning) return 'Looking for it on this computer…';
     if (g.kind === 'roblox') return 'Needs Roblox, which isn\'t on this computer yet';
-    return g.canInstall ? 'Not on this computer yet' : 'Not on this computer. If you have it, use the ⋯ button to show the hub where it is';
+    return g.canInstall ? (g.needs ? `Not on this computer yet. It also needs ${g.needs}` : 'Not on this computer yet') : 'Not on this computer. If you have it, use the ⋯ button to show the hub where it is';
   }
   const bits = [g.kind === 'roblox' ? 'Plays in Roblox' : 'Already on this computer'];
   if (g.stats?.seconds > 0) bits.push(`played for ${minutes(g.stats.seconds)}`);
@@ -327,6 +327,18 @@ function openOptions() {
   rows.push(line('Hide from the hub', 'You can still find it by searching', flip('Hide from the hub', g.hidden, (v) => hub.hide(g.id, v))));
   openSheet('options', `${g.title} options`, rows);
 }
+function updateText() {
+  const u = S.update;
+  return {
+    checking: 'Checking for a new version…', latest: 'This is the newest version', downloading: `Getting version ${u.version}, ${u.percent || 0}%`,
+    ready: `Version ${u.version} is ready to go in`, failed: 'Couldn\'t check. Is the internet connected?',
+  }[u.step] || 'Checks by itself every few hours';
+}
+function onUpdate(u) {
+  S.update = u;
+  if (sheet === 'settings') openSettings();
+  if (u.step === 'ready') { Sound('done'); say(`Version ${u.version} of the hub is ready.`, ['Restart now', () => hub.restartUpdate()]); }
+}
 function openSettings() {
   const s = S.settings;
   const set = (k) => (v) => hub.set(k, v);
@@ -356,7 +368,11 @@ function openSettings() {
       const b = e.currentTarget;
       if (b.dataset.sure) { hub.resetStats(); say('Play times are back to zero.'); } else { b.dataset.sure = 1; b.textContent = 'Really reset?'; }
     })),
-    line('Owen\'s Game Hub', `Version ${S.version}. Little worlds made in Blender, sounds made in Python.`, el('span')),
+    ...(S.update ? [
+      line('Keep the hub up to date', 'New versions go in when you close the hub', flip('Keep the hub up to date', s.updates, set('updates'))),
+      line(`Version ${S.version}`, updateText(), S.update.step === 'ready' ? small('Restart now', () => hub.restartUpdate()) : small('Check now', () => hub.checkUpdate())),
+    ] : []),
+    line('Owen\'s Game Hub', `${S.update ? '' : `Version ${S.version}. `}Little worlds made in Blender, sounds made in Python.`, el('span')),
   ], true);
 }
 
@@ -470,6 +486,7 @@ function refresh(open) {
   if (i >= 0) all()[i]?.focus({ focusVisible: false });
 }
 hub.on('state', (s) => { if (S) update(s); });
+hub.on('update', (u) => { if (S) onUpdate(u); });
 hub.on('progress', (p) => { progress[p.id] = p; if (p.id === pick) paintButton(); });
 hub.on('ended', ({ id, crashed, tail }) => { if (crashed) oops(`${game(id).title} closed right after it started.${tail ? ` It said: ${tail}` : ''}`, ['Open folder', () => hub.openFolder(id)]); });
 

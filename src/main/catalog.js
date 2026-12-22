@@ -4,6 +4,8 @@
 //   kind   'app' an .exe | 'python' run a script | 'web' a Unity web build | 'unreal' | 'roblox'
 //   find   how to spot it on this computer (see detect.js)
 //   get    where to download it when it's missing (GitHub, see installer.js)
+//          tag: a fixed release to look in, instead of the repo's latest one
+//   needs  something else it can't run without, shown beside the Install button
 //   color  the colour the whole hub turns when it's picked; fx is what floats about
 
 const GH = 'asherwin86';
@@ -17,6 +19,7 @@ module.exports = [
     controls: [['Speed up, brake', 'W / S'], ['Steer', 'A / D'], ['Look around', 'Drag the mouse'], ['Zoom', 'Mouse wheel'], ['Change camera', 'C'], ['Try again', 'R'], ['Back to title', 'Esc']],
     find: { file: 'traffic.py', beside: ['game/app.py', 'requirements.txt'] },
     python: { script: 'traffic.py', needs: ['panda3d', 'gltf'] },
+    get: { repo: `${GH}/owens-game-hub`, tag: 'game-downloads', asset: /^Traffic-Windows\.zip$/ },
   },
   {
     id: 'cash-grab-getaway', title: 'Cash Grab Getaway', by: 'owen', kind: 'app', genre: 'Heist',
@@ -25,6 +28,7 @@ module.exports = [
     about: 'You run a robbery crew out of the back of a truck. Study the house map, sneak past the people who live there, crack the vault and drive off before the police turn up. Spend the cash on lockpicks, ladders and safe openers. Fun Mode lets you crash a house party, tow the whole house away, or have a cargo plane drop it on Mars.',
     controls: [['Move', 'WASD or left stick'], ['Pick locks, drill', 'Hold E or A'], ['Crowbar', 'Hold Q or X'], ['Steal', 'Click or A'], ['Turn the camera', 'Right mouse or right stick'], ['First person', 'V or R3'], ['Full screen', 'F11']],
     find: { exe: ['CashGrabGetaway.exe'] },
+    get: { repo: `${GH}/owens-game-hub`, tag: 'game-downloads', asset: /^Cash-Grab-Getaway-Windows\.zip$/ },
   },
   {
     id: 'drone-sim', title: 'Drone Sim', by: 'owen', kind: 'app', genre: 'Flying',
@@ -78,6 +82,7 @@ module.exports = [
     about: 'Race through Candy Coast, Corrupted Core, Color Coves and Rainbow Reach, with five tracks on each. Drift round the corners, grab items and win grand prix points. It opens in a window from the hub, so there\'s nothing to install.',
     controls: [['Drive', 'WASD or RT / LT'], ['Drift', 'Space or LB / RB'], ['Use item', 'E or X'], ['Get unstuck', 'R'], ['Pause', 'Esc'], ['Sound on, off', 'M']],
     find: { file: 'index.html', contains: '| KartRacer' },
+    get: { repo: `${GH}/owens-game-hub`, tag: 'game-downloads', asset: /^Island-Kart-Rush-Web\.zip$/ },
   },
   {
     id: 'kart-circuit', title: 'Kart Circuit', by: 'owen', kind: 'web', genre: 'Kart racing',
@@ -104,6 +109,8 @@ module.exports = [
     about: 'Owen\'s Unreal Engine 5 project. Drive a space car made in Blender around a track between glowing skyscrapers. It\'s still being built: you can drive the whole track, and lap times are coming next. It runs through Unreal, so give it a minute to start.',
     controls: [['Drive', 'WASD'], ['Handbrake', 'Space'], ['Quit', 'Alt + F4']],
     find: { file: 'SpaceCityRacing.uproject' },
+    needs: 'Unreal Engine 5',
+    get: { repo: `${GH}/owens-game-hub`, tag: 'game-downloads', asset: /^Space-City-Racing-Unreal-Project\.zip$/ },
   },
   {
     id: 'mimi-51', title: '51 Mimi Games', by: 'owen', kind: 'app', genre: 'Arcade',

@@ -25,7 +25,7 @@ async function lookup(game) {
     const repo = await ask(game.get.repo);
     info = { name: 'source.zip', url: `https://codeload.github.com/${game.get.repo}/zip/refs/heads/${repo.default_branch}`, size: 0, sha256: null, version: '' };
   } else {
-    const rel = await ask(`${game.get.repo}/releases/latest`);
+    const rel = await ask(`${game.get.repo}/releases/${game.get.tag ? 'tags/' + game.get.tag : 'latest'}`);
     const a = (rel.assets || []).find((x) => game.get.asset.test(x.name));
     if (!a) throw new Error(`There's no Windows download for ${game.title} yet.`);
     info = { name: path.basename(a.name), url: a.browser_download_url, size: a.size, sha256: /^sha256:([0-9a-f]{64})$/.exec(a.digest || '')?.[1] || null, version: rel.tag_name };

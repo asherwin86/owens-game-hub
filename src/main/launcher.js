@@ -116,7 +116,7 @@ async function launch(game, file, ctx) {
     opts = { detached: true, windowsHide: true, stdio: ['ignore', out, out] };
   } else if (game.kind === 'unreal') {
     cmd = await unrealEditor(file);
-    if (!cmd) throw fail(`${game.title} runs through Unreal Engine 5, which isn't on this computer.`, null);
+    if (!cmd) throw fail(`${game.title} runs through Unreal Engine 5, which isn't on this computer. You can get it free from the Epic Games Launcher.`, null);
     args = [file, '-game', '-windowed', '-ResX=1600', '-ResY=900', '-nosplash'];
   }
 

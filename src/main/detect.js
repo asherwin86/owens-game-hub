@@ -180,16 +180,25 @@ async function unrealEditor(project) {
   const text = await fsp.readFile(project, 'utf8').catch(() => '{}');
   let wanted = '';
   try { wanted = JSON.parse(text).EngineAssociation || ''; } catch { /* leave empty */ }
-  const dirs = [];
+  const engines = []; // [name, folder]: the ones from the Epic launcher, then any added by hand
+  const std = await run('reg', ['query', 'HKLM\\SOFTWARE\\EpicGames\\Unreal Engine', '/s', '/v', 'InstalledDirectory']);
+  for (const m of std.matchAll(/Unreal Engine\\([^\\\r\n]+)\r?\n\s+InstalledDirectory\s+REG_SZ\s+(.*)/g)) engines.push([m[1].trim(), m[2].trim()]);
   const own = await run('reg', ['query', 'HKCU\\Software\\Epic Games\\Unreal Engine\\Builds']);
   for (const line of own.split(/\r?\n/)) {
     const m = /^\s{4}(\S+)\s+REG_SZ\s+(.*)$/.exec(line);
-    if (m && m[1].toLowerCase() === wanted.toLowerCase()) dirs.push(m[2].trim());
+    if (m) engines.push([m[1], m[2].trim()]);
   }
-  const std = await run('reg', ['query', `HKLM\\SOFTWARE\\EpicGames\\Unreal Engine\\${wanted}`, '/v', 'InstalledDirectory']);
-  const m = /InstalledDirectory\s+REG_SZ\s+(.*)/.exec(std);
-  if (m) dirs.push(m[1].trim());
-  for (const d of dirs) {
+  // The project's own engine if it's here, or else the first Unreal 5 that is new enough to open it.
+  const same = engines.filter(([n]) => n.toLowerCase() === wanted.toLowerCase());
+  const need = Number(/^5\.(\d+)$/.exec(wanted)?.[1] ?? 0);
+  const close = [];
+  for (const e of engines) {
+    if (same.includes(e)) continue;
+    let v = {};
+    try { v = JSON.parse(await fsp.readFile(path.join(e[1], 'Engine', 'Build', 'Build.version'), 'utf8')); } catch { /* not a full engine */ }
+    if (v.MajorVersion === 5 && v.MinorVersion >= need) close.push(e);
+  }
+  for (const [, d] of [...same, ...close]) {
     const exe = path.join(d, 'Engine', 'Binaries', 'Win64', 'UnrealEditor.exe');
     if (await exists(exe)) return exe;
   }

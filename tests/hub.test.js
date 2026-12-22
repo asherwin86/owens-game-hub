@@ -11,7 +11,9 @@ const games = require('../src/main/catalog');
 const { detectAll, scan, pick, fits, parseUninstall } = require('../src/main/detect');
 const { serve, launch, clash, findPython, cleanEnv } = require('../src/main/launcher');
 const { Store } = require('../src/main/store');
-const { install } = require('../src/main/installer');
+const { install, lookup } = require('../src/main/installer');
+const { makeUpdater } = require('../src/main/updater');
+const { EventEmitter } = require('events');
 
 const made = [];
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-test-')); made.push(d); return d; };
@@ -155,4 +157,39 @@ test('installs a missing game from GitHub, then finds it', async (t) => {
   const copy = { ...G('tag-game'), id: 'tag-game-2' };
   await assert.rejects(install(copy, path.join(root, 'games'), () => {}), /damaged/);
   assert.deepStrictEqual(fs.readdirSync(path.join(root, 'games', 'tag-game-2')), []);
+});
+
+test('games in the shared downloads release are looked up there', async (t) => {
+  const asked = [];
+  const names = ['Traffic-Windows.zip', 'Cash-Grab-Getaway-Windows.zip', 'Island-Kart-Rush-Web.zip', 'Space-City-Racing-Unreal-Project.zip'];
+  t.mock.method(global, 'fetch', async (url) => { asked.push(url); return Response.json({ tag_name: 'game-downloads', assets: names.map((name) => ({ name, size: 1, browser_download_url: 'https://github.com/x/' + name })) }); });
+  const got = [];
+  for (const id of ['traffic', 'cash-grab-getaway', 'island-kart-rush', 'space-city-racing']) got.push((await lookup(G(id))).name);
+  assert.deepStrictEqual(got, names);
+  assert.ok(asked.every((u) => u.endsWith('/owens-game-hub/releases/tags/game-downloads')));
+  assert.ok(games.every((g) => g.kind === 'roblox' || g.get), 'every PC game has a download');
+});
+
+test('the updater downloads quietly, installs on close, and respects the switch', async () => {
+  const engine = Object.assign(new EventEmitter(), {
+    checks: 0, async checkForUpdates() { this.checks++; this.emit('checking-for-update'); this.emit('update-available', { version: '9.9.9' }); this.emit('download-progress', { percent: 41.7 }); this.emit('update-downloaded', { version: '9.9.9' }); },
+    quitAndInstall(...a) { this.quit = a; },
+  });
+  const seen = [];
+  let on = false;
+  const u = makeUpdater(engine, { onChange: (s) => seen.push(s.step + (s.percent ?? '')), isOn: () => on });
+  u.schedule();
+  assert.strictEqual(engine.checks, 0, 'switched off means no checks');
+  assert.strictEqual(engine.autoInstallOnAppQuit, false);
+  u.restart();
+  assert.strictEqual(engine.quit, undefined, 'nothing to restart into yet');
+  await u.check('you');
+  assert.deepStrictEqual(seen, ['checking', 'downloading0', 'downloading42', 'ready']);
+  assert.strictEqual(engine.autoInstallOnAppQuit, true);
+  await u.check();
+  assert.strictEqual(engine.checks, 1, 'no second download once one is ready');
+  u.restart();
+  assert.deepStrictEqual(engine.quit, [true, true]);
+  const broken = Object.assign(new EventEmitter(), { async checkForUpdates() { throw new Error('offline'); } });
+  assert.strictEqual((await makeUpdater(broken, { onChange() {}, isOn: () => true }).check()).step, 'failed');
 });
