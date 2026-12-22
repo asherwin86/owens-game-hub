@@ -2,6 +2,8 @@
 
 One place to launch every game Owen and Jack have made.
 
+**[Play four of them in your browser](https://asherwin86.github.io/owens-game-hub/)**, with nothing to install.
+
 - **Launch** starts the game. Games already on the computer are found by themselves, so nothing gets installed twice.
 - The menu flies apart while the game loads, then its little world opens up into the real game. The hub waits until the game has a proper picture in its window, however long that takes.
 - Settings can make every game full screen once it has loaded.
@@ -40,6 +42,10 @@ Screenshots go in `assets/shots` as `<id>-1.jpg`, `<id>-2.jpg` and so on. `npm t
 
 The little moving worlds are made in Blender: `tools/render_worlds.py` renders them and `tools/encode_worlds.py` turns them into videos.
 The sounds and the icon are made with Python (`tools/make_sounds.py`, `tools/make_icon.py`).
+
+## The web page
+
+`node tools/build_site.js <Island Kart Rush web build>` builds the "Play now" page into `dist/site` from the same list of games. The page's look is in `site`. What's online is the `gh-pages` branch.
 
 ## What some games need
 
