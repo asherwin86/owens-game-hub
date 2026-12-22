@@ -31,8 +31,8 @@ const exists = async (p) => !!p && fsp.access(p).then(() => true, () => false);
 async function fits(game, file) {
   const f = game.find;
   const name = path.basename(file).toLowerCase();
-  if (f.exe) return f.exe.some((e) => e.toLowerCase() === name);
-  if (name !== f.file.toLowerCase()) return false;
+  if (f.exe?.some((e) => e.toLowerCase() === name)) return true;
+  if (name !== f.file?.toLowerCase()) return false;
   for (const other of f.beside || []) if (!(await exists(path.join(path.dirname(file), other)))) return false;
   if (f.contains) {
     const info = await fsp.stat(file).catch(() => null);
@@ -98,7 +98,7 @@ async function drives() {
 async function scan(games, roots, seen = () => {}) {
   const hits = new Map(games.map((g) => [g.id, []]));
   const names = new Map();
-  for (const g of games) for (const n of g.find.exe || [g.find.file]) {
+  for (const g of games) for (const n of [...(g.find.exe || []), g.find.file].filter(Boolean)) {
     const k = n.toLowerCase();
     names.set(k, [...(names.get(k) || []), g]);
   }

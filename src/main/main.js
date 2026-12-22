@@ -168,10 +168,11 @@ const api = {
   locate: async (id) => {
     const g = byId.get(id);
     if (!g?.find) return { ok: false };
-    const want = g.find.exe ? g.find.exe[0] : g.find.file;
+    const wants = [...(g.find.exe || []), g.find.file].filter(Boolean);
+    const want = wants[0];
     const r = await dialog.showOpenDialog(win, {
       title: `Where is ${g.title}? Pick ${want}`, defaultPath: places[id]?.path, properties: ['openFile'],
-      filters: [{ name: want, extensions: [path.extname(want).slice(1)] }],
+      filters: [{ name: want, extensions: [...new Set(wants.map((w) => path.extname(w).slice(1)))] }],
     });
     if (r.canceled) return { ok: false };
     if (!(await fits(g, r.filePaths[0]))) return { ok: false, message: `That isn't ${g.title}. Look for a file called ${want}.` };

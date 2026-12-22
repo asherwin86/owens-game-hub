@@ -114,10 +114,11 @@ async function launch(game, file, ctx) {
     cmd = py.exe;
     args = [game.python.script];
     opts = { detached: true, windowsHide: true, stdio: ['ignore', out, out] };
-  } else if (game.kind === 'unreal') {
-    cmd = await unrealEditor(file);
+  } else if (game.kind === 'unreal') { // either the finished game (.exe) or the project, which the Unreal editor plays
+    const project = /\.uproject$/i.test(file);
+    if (project) cmd = await unrealEditor(file);
     if (!cmd) throw fail(`${game.title} runs through Unreal Engine 5, which isn't on this computer. You can get it free from the Epic Games Launcher.`, null);
-    args = [file, '-game', '-windowed', '-ResX=1600', '-ResY=900', '-nosplash'];
+    args = [...(project ? [file, '-game', '-nosplash'] : []), '-windowed', '-ResX=1600', '-ResY=900']; // a window, so there's a close button
   }
 
   let child, problem;
@@ -127,7 +128,7 @@ async function launch(game, file, ctx) {
   } catch (e) { problem = e; }
   if (problem) {
     // Games marked "Run as administrator" in Windows can't be started directly, so open them the way a double-click does.
-    if (game.kind === 'app' && /^(EACCES|EPERM|UNKNOWN)$/.test(problem.code)) {
+    if (cmd === file && /^(EACCES|EPERM|UNKNOWN)$/.test(problem.code)) {
       const said = await shell.openPath(file);
       if (!said) return { done: null };
       throw fail(`Windows wouldn't let ${game.title} start. Try opening it once from its folder.`, 'folder');

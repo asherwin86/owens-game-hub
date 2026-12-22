@@ -106,11 +106,10 @@ module.exports = [
     id: 'space-city-racing', title: 'Space City Racing', by: 'owen', kind: 'unreal', genre: 'Racing',
     color: '#15123A', accent: '#22E6FF', fx: 'stars',
     tagline: 'A neon night race through a city in space.',
-    about: 'Owen\'s Unreal Engine 5 project. Drive a space car made in Blender around a track between glowing skyscrapers. It\'s still being built: you can drive the whole track, and lap times are coming next. It runs through Unreal, so give it a minute to start.',
+    about: 'Owen\'s Unreal Engine 5 project. Drive a space car made in Blender around a track between glowing skyscrapers. It\'s still being built: you can drive the whole track, and lap times are coming next. It can take a minute to start.',
     controls: [['Drive', 'WASD'], ['Handbrake', 'Space'], ['Quit', 'Alt + F4']],
-    find: { file: 'SpaceCityRacing.uproject' },
-    needs: 'Unreal Engine 5',
-    get: { repo: `${GH}/owens-game-hub`, tag: 'game-downloads', asset: /^Space-City-Racing-Unreal-Project\.zip$/ },
+    find: { file: 'SpaceCityRacing.uproject', exe: ['SpaceCityRacing.exe'], prefer: '.uproject' }, // Owen's own project wins over a download
+    get: { repo: `${GH}/owens-game-hub`, tag: 'game-downloads', asset: /^Space-City-Racing-Windows\.zip$/ },
   },
   {
     id: 'mimi-51', title: '51 Mimi Games', by: 'owen', kind: 'app', genre: 'Arcade',
