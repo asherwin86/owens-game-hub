@@ -39,8 +39,10 @@ const panel = ({ id, url, note }, i) => { const g = by(id); return `
         </span>
       </a>`; };
 const tile = (g) => `
-      <li><a class="tile" style="${paint(g)}" href="https://www.roblox.com/games/${g.place}">
-        ${world(g)}<strong>${esc(g.title)}</strong><span>${esc(g.tagline)}</span><small>Made by ${WHO[g.by]}</small></a></li>`;
+      <li class="tile" style="${paint(g)}">
+        ${world(g)}<strong>${esc(g.title)}</strong><span>${esc(g.tagline)}</span><small>Made by ${WHO[g.by]}</small>
+        <a class="chrome" href="https://play.roblox.com/games/start?placeId=${g.place}" aria-label="Play ${esc(g.title)} in Chrome">Play in Chrome</a>
+        <a class="app" href="https://www.roblox.com/games/${g.place}" aria-label="Open ${esc(g.title)} on Roblox">Open on Roblox</a></li>`;
 const chip = (g) => `
       <li style="${paint(g)}">${world(g)}<strong>${esc(g.title)}</strong></li>`;
 
@@ -77,7 +79,7 @@ const html = `<!doctype html>
 
     <section class="block">
       <h2>On Roblox</h2>
-      <p>Eight more, free to play with a Roblox account.</p>
+      <p>Eight more, free to play with a Roblox account. <span class="computer">On a computer they run right in Chrome, so you don't need the Roblox app.</span></p>
       <ul class="tiles">${roblox.map(tile).join('')}
       </ul>
     </section>
