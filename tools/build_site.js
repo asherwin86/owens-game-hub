@@ -13,9 +13,9 @@ const by = (id) => games.find((g) => g.id === id);
 // The games that run on a web page, in the order they're shown.
 const BROWSER = [
   { id: 'mimi-51', url: 'https://www.lightningreward.com/', note: 'Phone, tablet or computer' },
-  { id: 'kart-circuit', url: 'https://owen-kart-circuit-unity.onrender.com/', note: 'Best on a computer' },
+  { id: 'kart-circuit', url: 'https://owen14246.itch.io/kart-circuit', note: 'Best on a computer. Press Run game on the next page' },
   { id: 'mimi-100', url: 'https://mimi-games-hzi0.onrender.com/', note: 'Phone, tablet or computer' },
-  { id: 'island-kart-rush', url: 'island-kart-rush/', note: 'Best on a computer. Takes a moment to load the first time' },
+  { id: 'island-kart-rush', url: 'https://owen14246.itch.io/island-kart-rush', note: 'Best on a computer. Press Run game on the next page' },
 ];
 const first = ['sports-arena', 'crossfire-arena', 'apex-rush'];
 const roblox = games.filter((g) => g.kind === 'roblox').sort((a, b) => (first.indexOf(a.id) + 99) % 99 - (first.indexOf(b.id) + 99) % 99);
