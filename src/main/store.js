@@ -10,7 +10,8 @@ const DEFAULTS = {
     sound: true,
     volume: 0.6,
     onLaunch: 'minimise',     // 'minimise' | 'stay' | 'close'
-    fullscreen: false,
+    fullscreen: false,        // the hub itself
+    fullGames: false,         // every game, once it has loaded
     startWithWindows: false,
     updates: true,            // keep the hub itself up to date
     gamesDir: '',             // where Install puts games

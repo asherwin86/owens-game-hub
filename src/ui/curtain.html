@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'">
+<title>Loading</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="curtain.css">
+</head>
+<body class="curtain">
+<div id="stage">
+  <canvas id="flood" aria-hidden="true"></canvas>
+  <canvas id="bits" aria-hidden="true"></canvas>
+  <div id="show">
+    <div class="start-world" id="start-world"></div>
+    <p id="start-text"></p>
+    <i id="sweep" aria-hidden="true"></i>
+    <div id="slow"><p>Big games take a little longer.</p><button id="skip">Show it now</button></div>
+  </div>
+</div>
+<svg id="edge" aria-hidden="true"><path id="edge-in"/><path id="edge-out"/></svg>
+<script src="effects.js"></script>
+<script src="curtain.js"></script>
+</body>
+</html>

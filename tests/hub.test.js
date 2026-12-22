@@ -125,7 +125,7 @@ test('a game Windows won\'t start directly is opened like a double-click', async
   const exe = put(tmp(), 'TagGame.exe', 'not really a program');
   const opened = [];
   const ctx = (said) => ({ settings: {}, logDir: tmp(), shell: { openPath: async (f) => { opened.push(f); return said; } } });
-  assert.deepStrictEqual(await launch(G('tag-game'), exe, ctx('')), { done: null });
+  assert.deepStrictEqual(await launch(G('tag-game'), exe, ctx('')), { done: null, exe: path.basename(exe).toLowerCase() });
   assert.deepStrictEqual(opened, [exe]);
   await assert.rejects(launch(G('tag-game'), exe, ctx('refused')), (e) => e.fix === 'folder' && /Tag Game/.test(e.message));
 });
@@ -205,4 +205,48 @@ test('Space City Racing runs as a project or as a finished game', async () => {
   fs.utimesSync(project, 1, 1);
   assert.strictEqual((await scan([g], [{ dir: root }])).found[g.id], project, 'the project wins, even when it is older');
   assert.strictEqual(await fits(g, put(root, 'x/Other.exe')), false);
+});
+
+// ---- waiting for a game to load
+const { untilLoaded, drawn } = require('../src/main/loaded');
+const BLANK = { flat: 1, colours: 1, spread: 0 }, LOGO = { flat: 0.95, colours: 62, spread: 23 }, HALF = { flat: 0.75, colours: 8, spread: 0.4 }, MENU = { flat: 0.83, colours: 128, spread: 21 };
+/** A pretend computer: programs and windows come and go as the given function says, by the moment. */
+const pretend = (at) => { const t0 = Date.now(); const now = () => at(Date.now() - t0); return { programs: () => new Map(now().programs), windowsOf: (pids) => now().windows.filter((w) => pids.has(w.pid)), glimpse: async (w) => w.shows, measure: (m) => m }; };
+const quick = { every: 10, hold: 60, limit: 1500 };
+
+test('a game counts as loaded once there\'s a real picture in it', () => {
+  assert.deepStrictEqual([BLANK, LOGO, HALF, MENU, null].map(drawn), [false, false, false, true, false]);
+});
+test('waits past a blank window and a logo, in a program the first one opened', async () => {
+  const steps = [];
+  const eyes = pretend((ms) => ({
+    programs: ms < 80 ? [[10, { parent: 1, exe: 'start.exe' }], [11, { parent: 10, exe: 'game.exe' }]] : [[11, { parent: 1, exe: 'game.exe' }]], // the starter leaves
+    windows: ms < 50 ? [] : [{ hwnd: 7, pid: 11, w: 800, h: 600, shows: ms < 150 ? BLANK : ms < 300 ? LOGO : MENU }, { hwnd: 8, pid: 99, w: 900, h: 700, shows: MENU }],
+  }));
+  const t = Date.now();
+  const r = await untilLoaded({ ...quick, pid: 10, eyes, onWindow: (w) => steps.push(w.hwnd) });
+  assert.strictEqual(r.step, 'loaded');
+  assert.strictEqual(r.window.hwnd, 7, 'and never looks at somebody else\'s window');
+  assert.deepStrictEqual(steps, [7]);
+  assert.ok(Date.now() - t >= 350, 'not before the menu had been there a moment');
+});
+test('a flicker doesn\'t count, and a window that was already open is ignored', async () => {
+  const eyes = pretend((ms) => ({ programs: [[5, { parent: 1, exe: 'robloxplayerbeta.exe' }]], windows: [{ hwnd: 1, pid: 5, shows: MENU }, { hwnd: 2, pid: 5, shows: ms > 40 && ms < 70 ? MENU : BLANK }] }));
+  const r = await untilLoaded({ ...quick, limit: 300, exe: 'robloxplayerbeta.exe', ignore: new Set([1]), eyes });
+  assert.deepStrictEqual([r.step, r.window.hwnd], ['late', 2]);
+});
+test('stops waiting straight away when told to, even if the game has frozen', async () => {
+  const stop = new AbortController(), t = Date.now();
+  const eyes = { ...pretend(() => ({ programs: [[3, { parent: 1, exe: 'a.exe' }]], windows: [{ hwnd: 4, pid: 3 }] })), glimpse: () => new Promise(() => {}) };
+  setTimeout(() => stop.abort(), 60);
+  const r = await untilLoaded({ ...quick, pid: 3, eyes, signal: stop.signal });
+  assert.strictEqual(r.step, 'stopped');
+  assert.ok(Date.now() - t < 400);
+});
+test('the hub can see real windows on this computer', () => {
+  const eyes = require('../src/main/windows');
+  assert.ok(eyes.programs().get(process.pid)?.exe.includes('node'));
+  const full = { x: 0, y: 0, width: 2560, height: 1440 };
+  assert.strictEqual(eyes.fills({ x: -8, y: -31, w: 2576, h: 1479 }, full), true);
+  assert.strictEqual(eyes.fills({ x: 0, y: 0, w: 2560, h: 1392 }, full), false, 'the taskbar still shows');
 });

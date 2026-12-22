@@ -1,0 +1,18 @@
+/* The scene over the whole screen while a game loads. Shares its look with style.css. */
+html, body.curtain { background: transparent; display: block; }
+#stage { position: fixed; inset: 0; isolation: isolate; visibility: hidden; }
+#stage.up { visibility: visible; }
+#show { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; }
+.curtain .start-world { animation: none; }
+.start-world > .toy { animation: none; }
+.curtain.waiting .start-world > .toy { animation: hop 1.5s cubic-bezier(.45, 0, .55, 1) infinite; }
+@keyframes hop { 0%, 100% { transform: translateY(1.5%) scale(1.012, .988); } 50% { transform: translateY(-3.5%) scale(.992, 1.008); } }
+#sweep { position: relative; width: min(320px, 40vw); height: 8px; margin-top: 26px; border-radius: 99px; overflow: hidden; opacity: 0; background: color-mix(in srgb, var(--accent-ink) 18%, transparent); transition: opacity .4s; }
+#sweep::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 38%; border-radius: 99px; background: var(--accent-ink); animation: sweep 1.25s cubic-bezier(.6, 0, .4, 1) infinite; }
+@keyframes sweep { from { transform: translateX(-110%); } to { transform: translateX(275%); } }
+.curtain.waiting #sweep { opacity: 1; }
+#slow { display: flex; align-items: center; gap: 18px; min-height: 48px; margin-top: 26px; color: var(--accent-ink); font-weight: 650; font-size: 18px; visibility: hidden; opacity: 0; transition: opacity .4s; }
+.curtain.slow #slow { visibility: visible; opacity: 1; }
+#skip { min-height: 48px; padding: 0 22px; border-radius: 14px; background: var(--accent-ink); color: var(--accent); font-weight: 800; }
+#edge { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke-linejoin: round; }
+@media (prefers-reduced-motion: reduce) { .curtain.waiting .start-world > .toy, #sweep::after { animation: none; } #sweep::after { width: 100%; opacity: .5; } }

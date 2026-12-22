@@ -3,7 +3,7 @@
 const Effects = (() => {
   const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
-  const state = { on: true, a: hex('#FF8A3D'), b: hex('#FF8A3D'), ring: hex('#2B2F3A'), at: [0.5, 0.5], t0: -9, fx: 'dashes', ink: '#14161c', accent: '#2B2F3A', mx: 0, my: 0 };
+  const state = { on: true, a: hex('#FF8A3D'), b: hex('#FF8A3D'), ring: hex('#2B2F3A'), at: [0.5, 0.5], t0: -9, fx: 'dashes', ink: '#14161c', accent: '#2B2F3A', mx: 0, my: 0, mid: [0.72, 0.6], hush: 0.46 };
   const FLOOD = 0.95; // seconds
 
   // ---------- flood
@@ -16,7 +16,7 @@ const Effects = (() => {
     gl.attachShader(p, make(gl.VERTEX_SHADER, 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}'));
     gl.attachShader(p, make(gl.FRAGMENT_SHADER, `
       precision highp float;
-      uniform vec2 size, at, mouse; uniform vec3 a, b, ring; uniform float k, t, dpr;
+      uniform vec2 size, at, mouse, spotlight; uniform vec3 a, b, ring; uniform float k, t, dpr;
       float h(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453);}
       float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
       mat2 flip(mat2 m){return mat2(m[0][0],m[1][0],m[0][1],m[1][1]);}
@@ -35,7 +35,7 @@ const Effects = (() => {
         vec2 g=gl_FragCoord.xy/dpr, cell=vec2(13.); mat2 r=mat2(.866,.5,-.5,.866);
         vec2 q=r*g/cell, id=floor(q)+.5;
         vec2 spot=(flip(r)*(id*cell))/(size/dpr);
-        vec2 mid=vec2(.72+mouse.x*.02,.6+mouse.y*.02);
+        vec2 mid=spotlight+mouse*.02;
         float near=1.-smoothstep(.05,.62,length((spot-mid)*asp)*(.93+.07*sin(t*.7)));
         float dot_=1.-smoothstep(near*.47-.06,near*.47+.06,length(q-id));
         float lum=dot(c,vec3(.299,.587,.114));
@@ -50,7 +50,7 @@ const Effects = (() => {
     const loc = gl.getAttribLocation(p, 'p');
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    u = Object.fromEntries(['size', 'at', 'mouse', 'a', 'b', 'ring', 'k', 't', 'dpr'].map((x) => [x, gl.getUniformLocation(p, x)]));
+    u = Object.fromEntries(['size', 'at', 'mouse', 'spotlight', 'a', 'b', 'ring', 'k', 't', 'dpr'].map((x) => [x, gl.getUniformLocation(p, x)]));
   }
 
   // ---------- floating bits
@@ -105,7 +105,7 @@ const Effects = (() => {
       b.x = ((b.x + m) % (1 + 2 * m) + 1 + 2 * m) % (1 + 2 * m) - m;
       b.y = ((b.y + m) % (1 + 2 * m) + 1 + 2 * m) % (1 + 2 * m) - m;
       const px = b.x * W + state.mx * 26 * b.z, py = b.y * H + state.my * 26 * b.z + Math.sin(t * 0.8 + b.r) * 8;
-      const quiet = b.x < 0.46 ? 0.3 : 1; // keep it calm behind the words
+      const quiet = b.x < state.hush ? 0.3 : 1; // keep it calm behind the words
       const s = (10 + 17 * b.z) * (state.fx === 'clouds' ? 2 : 1) * (state.fx === 'stars' ? 0.6 : 1);
       g.save();
       g.translate(px, py);
@@ -122,7 +122,7 @@ const Effects = (() => {
   let last = performance.now() / 1000, slow = 0;
   function frame(ms) {
     requestAnimationFrame(frame);
-    if (document.hidden) return;
+    if (document.hidden || state.rest) return;
     const t = ms / 1000, dt = Math.min(0.05, Math.max(0, t - last));
     const moving = t - state.t0 < FLOOD + 0.1;
     // Between floods, half speed is plenty and keeps the PC cool.
@@ -134,6 +134,7 @@ const Effects = (() => {
       gl.uniform2f(u.size, cv.width, cv.height);
       gl.uniform2f(u.at, state.at[0], 1 - state.at[1]);
       gl.uniform2f(u.mouse, state.mx, -state.my);
+      gl.uniform2f(u.spotlight, state.mid[0], state.mid[1]);
       gl.uniform3fv(u.a, state.a);
       gl.uniform3fv(u.b, state.b);
       gl.uniform3fv(u.ring, state.ring);
@@ -161,5 +162,8 @@ const Effects = (() => {
       if (accent) state.accent = accent;
     },
     enable(on) { state.on = on; },
+    rest(on) { state.rest = on; },
+    /** For a scene with no words on the left: glow from this point, and let the bits show everywhere. */
+    stage(mid) { state.mid = mid; state.hush = 0; },
   };
 })();

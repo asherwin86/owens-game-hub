@@ -80,7 +80,7 @@ async function openWeb(game, file, { BrowserWindow, shell, port, icon }) {
   });
   win.loadURL(origin + '/');
   win.maximize();
-  return { win, done: new Promise((r) => win.once('closed', () => { server.closeAllConnections?.(); server.close(); r({ code: 0 }); })) };
+  return { page: win, done: new Promise((r) => win.once('closed', () => { server.closeAllConnections?.(); server.close(); r({ code: 0 }); })) };
 }
 
 const PORTS = { 'island-kart-rush': 47911, 'kart-circuit': 47912 };
@@ -89,8 +89,8 @@ const PORTS = { 'island-kart-rush': 47911, 'kart-circuit': 47912 };
 const clash = (game, games, isRunning) => (game.shares ? games.find((g) => g !== game && g.shares === game.shares && isRunning(g.id)) : null) || null;
 
 /**
- * Starts a game. Resolves once it has started with { done, quick }, where `done` settles when
- * the game closes. Throws an Error with a plain message (and .fix) if it can't start.
+ * Starts a game. Resolves once it has started with { done, pid | page | exe }: `done` settles when the
+ * game closes (null if Windows doesn't let us know), and the rest says how to find its window. Throws an Error with a plain message (and .fix) if it can't start.
  */
 async function launch(game, file, ctx) {
   const { settings, logDir, shell } = ctx;
@@ -98,7 +98,7 @@ async function launch(game, file, ctx) {
 
   if (game.kind === 'roblox') {
     await shell.openExternal(`roblox://experiences/start?placeId=${game.place}`);
-    return { done: null };
+    return { done: null, exe: 'robloxplayerbeta.exe' };
   }
   if (!file || !(await exists(file))) throw fail(`${game.title} isn't where it used to be. Look for games again, or show the hub where it is.`, 'locate');
   if (game.kind === 'web') return openWeb(game, file, { ...ctx, port: PORTS[game.id] || 0 });
@@ -118,7 +118,7 @@ async function launch(game, file, ctx) {
     const project = /\.uproject$/i.test(file);
     if (project) cmd = await unrealEditor(file);
     if (!cmd) throw fail(`${game.title} runs through Unreal Engine 5, which isn't on this computer. You can get it free from the Epic Games Launcher.`, null);
-    args = [...(project ? [file, '-game', '-nosplash'] : []), '-windowed', '-ResX=1600', '-ResY=900']; // a window, so there's a close button
+    args = [...(project ? [file, '-game', '-nosplash'] : []), '-windowed', `-ResX=${ctx.size?.width || 1600}`, `-ResY=${ctx.size?.height || 900}`]; // a window, so there's a close button
   }
 
   let child, problem;
@@ -130,7 +130,7 @@ async function launch(game, file, ctx) {
     // Games marked "Run as administrator" in Windows can't be started directly, so open them the way a double-click does.
     if (cmd === file && /^(EACCES|EPERM|UNKNOWN)$/.test(problem.code)) {
       const said = await shell.openPath(file);
-      if (!said) return { done: null };
+      if (!said) return { done: null, exe: path.basename(file).toLowerCase() };
       throw fail(`Windows wouldn't let ${game.title} start. Try opening it once from its folder.`, 'folder');
     }
     throw fail(`${game.title} couldn't start (${problem.code || problem.message}).`, 'folder');

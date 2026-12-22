@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, shell, dialog, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, Menu, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const games = require('./catalog');
@@ -8,6 +8,10 @@ const { detectAll, robloxReady, fits } = require('./detect');
 const { launch, clash, installAddons } = require('./launcher');
 const installer = require('./installer');
 const { makeUpdater } = require('./updater');
+const { untilLoaded } = require('./loaded');
+const { openCurtain } = require('./curtain');
+let eyes = null;
+try { eyes = require('./windows'); } catch (e) { console.error('Can\'t watch game windows:', e.message); } // then games just get a moment to start
 
 if (process.env.HUB_DATA) app.setPath('userData', path.resolve(process.env.HUB_DATA)); // used by the tests
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -63,16 +67,35 @@ function look({ fresh = false } = {}) {
   return scanning;
 }
 
-async function start(id) {
+const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+const area = (r) => (r && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(r[k])) ? { x: r.x, y: r.y, w: r.w, h: r.h } : null);
+const hex = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c : '#ffffff');
+let starting = false;
+
+async function start(id, from) {
   const g = byId.get(id);
   if (!g) return { ok: false, message: 'That game isn\'t in the hub.' };
+  if (starting) return { ok: false, message: null };
   if (running.has(id)) return { ok: false, message: `${g.title} is already open.` };
   const other = clash(g, games, (x) => running.has(x));
   if (other) return { ok: false, message: `Close ${other.title} first. It shares its saves with ${g.title}, so only one can be open.` };
   if (g.kind === 'roblox' && !roblox) { shell.openExternal('https://www.roblox.com/download'); return { ok: false, message: 'Install Roblox from the page that just opened, then try again.' }; }
+  starting = true;
+  const began = Date.now(), calm = !!from?.calm;
+  const stop = new AbortController();
+  const full = store.data.settings.fullGames && !!eyes && g.kind !== 'roblox'; // Roblox games have their own full-screen key
+  let cover = null, onTop = null, ended = false, moved = false;
   try {
-    const { done } = await launch(g, places[id]?.path, {
+    const before = new Set(eyes && g.kind === 'roblox' ? eyes.windowsOf(new Set(eyes.programs().keys())).map((w) => w.hwnd) : []);
+    if (eyes) cover = await openCurtain(win, sceneFor(g, from, calm), { onSkip: () => stop.abort() }).catch((e) => { console.error(e); return null; });
+    await nap(Math.max(0, (calm ? 150 : 700) - (Date.now() - began))); // let the menu fly apart first
+    cover?.grow();
+    onTop = cover && setInterval(cover.top, 120);
+    if (cover) setTimeout(() => { if (starting && !moved) send('covered', true); }, 650); // nobody can see the hub now, so let the game have the graphics card
+
+    const { done, pid, page, exe } = await launch(g, places[id]?.path, {
       settings: store.data.settings, logDir: path.join(app.getPath('userData'), 'logs'), shell, BrowserWindow, icon: ICON,
+      size: full ? screen.dipToScreenRect(null, screen.getPrimaryDisplay().bounds) : null,
     });
     store.played(id);
     store.data.last = id;
@@ -80,6 +103,8 @@ async function start(id) {
       const since = Date.now();
       running.set(id, { since });
       done.then(({ crashed, tail }) => {
+        ended = true;
+        stop.abort();
         running.delete(id);
         const secs = (Date.now() - since) / 1000;
         store.played(id, secs);
@@ -90,24 +115,64 @@ async function start(id) {
       });
     }
     push();
-    afterLaunch(g, !!done);
-    return { ok: true };
+
+    let seen = { window: null };
+    if (cover) {
+      const look = { pid: page ? process.pid : pid, exe, ignore: before, eyes };
+      const hwnd = page ? Number(page.getNativeWindowHandle().readBigUInt64LE()) : null;
+      seen = await untilLoaded({
+        ...look, hwnd, signal: stop.signal,
+        onWindow: (w) => { if (cover.follow(w)) { moved = true; send('covered', false); } eyes.bringFront(w.hwnd); }, // some games pause while they don't have the keyboard
+        note: process.env.HUB_WATCH ? (w, m, ms, px) => fs.appendFileSync(process.env.HUB_WATCH, JSON.stringify({ id, ms, ...w, ...m, px: px?.toString('base64') }) + '\n') : null, limit: exe ? 45000 : 90000,
+        ready: page && (() => page.webContents.executeJavaScript(WEB_READY).catch(() => true)),
+      });
+      if (full && !ended) {
+        if (seen.step !== 'stopped') seen = await fillWith(seen, page, cover.screen(), look);
+        else untilLoaded({ ...look, hwnd }).then((s) => { if (!ended) fillWith(s, page, null, look); }).catch(() => {}); // "Show it now" was pressed: do it when it's ready
+      }
+    } else await nap(2300);
+    if (ended) { await cover?.shrink(); return { ok: true }; }
+
+    if (seen.window) eyes.bringFront(seen.window.hwnd);
+    const mode = process.env.HUB_TEST ? 'stay' : store.data.settings.onLaunch;
+    if (mode === 'minimise') win?.minimize(); // out of sight behind the scene, before it opens
+    await cover?.reveal(seen.window);
+    if (mode === 'close') {
+      // Stay alive in the background while a game window or play timer still needs us.
+      if (running.has(id)) { closing = true; win?.hide(); } else app.quit();
+    }
+    return { ok: true, away: mode !== 'stay' && !ended };
   } catch (e) {
+    await cover?.shrink();
     return { ok: false, message: e.message, fix: e.fix || null };
+  } finally {
+    clearInterval(onTop);
+    cover?.destroy();
+    starting = false;
   }
 }
 
+/** Makes a loaded game full screen, and waits for it to draw itself at its new size. */
+async function fillWith(seen, page, area, look) {
+  const w = seen.window;
+  if (!w) return seen;
+  const r = area || screen.dipToScreenRect(null, screen.getDisplayMatching(screen.screenToDipRect(null, { x: w.x, y: w.y, width: w.w, height: w.h })).bounds);
+  if (eyes.fills(w, r)) return seen;
+  if (page) page.setFullScreen(true); else await eyes.fillScreen(w.hwnd, r);
+  const again = await untilLoaded({ ...look, pid: w.pid, exe: null, hwnd: w.hwnd, ready: (x) => eyes.fills(x, r), hold: 350, limit: 3500 });
+  return { ...seen, window: again.window || w };
+}
+
 let closing = false;
-function afterLaunch(g, tracked) {
-  const mode = store.data.settings.onLaunch;
-  if (mode === 'stay' || process.env.HUB_TEST) return;
-  setTimeout(() => {
-    if (!win || win.isDestroyed()) return;
-    if (mode === 'close') {
-      // Stay alive in the background while a game window or play timer still needs us.
-      if (tracked) { closing = true; win.hide(); } else app.quit();
-    } else win.minimize();
-  }, 2600);
+const WEB_READY = `(() => { const b = document.querySelector('#unity-loading-bar'); return !b || getComputedStyle(b).display === 'none'; })()`;
+/** What the loading scene needs to carry on exactly where the hub's window left off. */
+function sceneFor(g, from, calm) {
+  const s = store.data.settings;
+  return {
+    id: g.id, title: g.title, color: g.color, ink: hex(from?.ink), accent: g.accent, accentInk: hex(from?.accentInk), fx: g.fx, calm,
+    moving: !calm && s.worlds !== 'off', volume: s.sound ? s.volume : 0,
+    world: area(from?.world), text: area(from?.text), time: Number(from?.time) || 0, at: Number(from?.at) || Date.now(),
+  };
 }
 
 function createWindow() {
@@ -132,7 +197,7 @@ function createWindow() {
 const SETTING = {
   worlds: (v) => ['all', 'picked', 'off'].includes(v), effects: (v) => typeof v === 'boolean', sound: (v) => typeof v === 'boolean',
   volume: (v) => typeof v === 'number' && v >= 0 && v <= 1, onLaunch: (v) => ['minimise', 'stay', 'close'].includes(v),
-  fullscreen: (v) => typeof v === 'boolean', startWithWindows: (v) => typeof v === 'boolean', updates: (v) => typeof v === 'boolean',
+  fullscreen: (v) => typeof v === 'boolean', fullGames: (v) => typeof v === 'boolean', startWithWindows: (v) => typeof v === 'boolean', updates: (v) => typeof v === 'boolean',
 };
 const pickFolder = async (title, defaultPath) => {
   const r = await dialog.showOpenDialog(win, { title, defaultPath, properties: ['openDirectory', 'createDirectory'] });
@@ -141,7 +206,7 @@ const pickFolder = async (title, defaultPath) => {
 
 const api = {
   state: () => snapshot(),
-  launch: (id) => start(id),
+  launch: (id, from) => start(id, from),
   rescan: async () => { const r = await look({ fresh: true }); return { found: r.found }; },
   remember: (id) => { if (byId.has(id)) { store.data.last = id; store.save(); } },
   set: (key, value) => {

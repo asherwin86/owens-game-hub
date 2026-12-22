@@ -3,6 +3,8 @@
 One place to launch every game Owen and Jack have made.
 
 - **Launch** starts the game. Games already on the computer are found by themselves, so nothing gets installed twice.
+- The menu flies apart while the game loads, then its little world opens up into the real game. The hub waits until the game has a proper picture in its window, however long that takes.
+- Settings can make every game full screen once it has loaded.
 - **Install** shows up only for games that aren't on the computer. It downloads them from GitHub when you press it.
 - Pick a game with the mouse, the arrow keys or a controller. Enter (or A) launches it.
 - The **...** button on a game lets you change who made it, hide it, or show the hub where it is.

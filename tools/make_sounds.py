@@ -66,3 +66,18 @@ save("welcome", 1.3, lambda t: sum(tone(t - s, f, 4.0, (1, 0.25, 0.08)) for f, s
      ((392.0, 0.0), (587.33, 0.11), (783.99, 0.22), (987.77, 0.36)) if t > s), 0.38)
 save("error", 0.4, lambda t: tone(t, 220, 9) + (tone(t - 0.13, 174.6, 9) if t > 0.13 else 0), 0.36)
 save("done", 0.7, lambda t: sum(tone(t - s, f, 6.0) for f, s in ((659.25, 0.0), (987.77, 0.12)) if t > s), 0.38)
+
+_op = [0.0]
+
+
+def opening(t):
+    # diving down into the little world: air rushing past, then a big bright chord as the game opens
+    cut = 0.015 + 0.3 * min(1, t / 0.85) ** 2
+    _op[0] += cut * (rnd.uniform(-1, 1) - _op[0])
+    air = _op[0] * (min(1, t / 0.8) ** 2) * math.exp(-max(0, t - 0.8) * 5) * 1.5
+    swoop = 0.35 * math.sin(math.tau * (180 * t + 190 * t * t)) * min(1, t / 0.7) * math.exp(-max(0, t - 0.7) * 9)
+    chord = sum(tone(t - 0.72, f, 2.6, (1, 0.3, 0.14)) * a for f, a in ((261.63, 0.5), (392.0, 0.4), (659.25, 0.4), (1046.5, 0.3))) if t > 0.72 else 0
+    return air + swoop + chord
+
+
+save("open", 2.0, opening, 0.5)

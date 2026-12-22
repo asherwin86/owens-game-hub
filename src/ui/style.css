@@ -141,11 +141,22 @@ input[type=range] { width: 200px; accent-color: #14161c; height: 34px; }
 
 /* starting + messages */
 #starting { position: fixed; inset: 0; z-index: 12; display: grid; place-content: center; justify-items: center; animation: fade .25s; pointer-events: none; }
-.start-world { position: relative; width: min(74vw, 900px); height: min(62vh, 640px); animation: zoom 2.6s var(--out) both; }
-@keyframes zoom { from { transform: scale(.7); } 30% { transform: scale(1.06); } to { transform: scale(1.2); } }
+.start-world { position: relative; width: min(80vw, 1080px); height: min(66vh, 768px); }
 #start-text { font-size: clamp(28px, 4.4vw, 58px); text-align: center; color: var(--accent-ink); }
-body.starting .bar, body.starting #home, body.starting #all, body.starting .shelf { opacity: 0; transition: opacity .25s; }
-.bar, #home, #all, .shelf { transition: opacity .35s; }
+#starting #start-text { animation: fade .3s .42s both; }
+/* the menu flying apart, and back together when you come back */
+.bar, .shelf { transition: transform .5s var(--out), opacity .3s, background .5s; }
+body.starting .bar { transform: translateY(-110%); transition: transform .35s cubic-bezier(.6, 0, .9, .4); }
+body.starting .shelf { transform: translateY(125%); transition: transform .5s .12s cubic-bezier(.6, 0, .9, .4); }
+body.starting .copy > * { animation: away .42s cubic-bezier(.6, 0, .9, .4) both; }
+body.starting .copy > :nth-child(1) { animation-delay: .1s } body.starting .copy > :nth-child(2) { animation-delay: 0s; --turn: 5deg } body.starting .copy > :nth-child(3) { animation-delay: .05s }
+body.starting .copy > :nth-child(4) { animation-delay: .09s } body.starting .copy > :nth-child(5) { animation-delay: .03s; --turn: 9deg } body.starting .copy > :nth-child(6) { animation-delay: .13s }
+@keyframes away { to { transform: translateX(-62vw) rotate(var(--turn, -5deg)); opacity: .4; } }
+body.starting .tile { transform: translateY(190px) rotate(14deg); transition: transform .4s cubic-bezier(.6, 0, .9, .4); } body.starting .tile:nth-child(even) { transform: translateY(230px) rotate(-17deg); transition-delay: .07s; } body.starting .tile:nth-child(3n) { transition-delay: .12s; }
+.tile { transition: transform .5s var(--spring); }
+body.starting .card { transform: translateY(95vh) rotate(16deg); transition: transform .5s cubic-bezier(.6, 0, .9, .4); } body.starting .card:nth-child(even) { transform: translateY(-95vh) rotate(-14deg); transition-delay: .05s; } body.starting .card:nth-child(3n) { transition-delay: .1s; }
+body.starting #all { overflow: hidden; }
+body.starting.plain :is(.bar, .shelf, #home, #all) { opacity: 0; transform: none; transition: opacity .2s; } body.starting.plain .copy > * { animation: none; }
 #toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 15; display: flex; align-items: center; gap: 14px; max-width: min(680px, 92vw); padding: 12px 12px 12px 22px; border-radius: 18px;
   background: #14161c; color: #fff; font-weight: 600; box-shadow: 0 10px 40px #0005; animation: rise .4s var(--spring); --ink: #fff; --wash: #fff2; }
 #toast-act { min-height: 40px; padding: 0 16px; border-radius: 12px; background: #fff; color: #14161c; font-weight: 800; white-space: nowrap; }

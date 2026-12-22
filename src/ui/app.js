@@ -226,21 +226,39 @@ const act = () => { const a = action(game()); if (!a.disabled) a.run?.(); };
 async function launch(id) {
   if (busy) return;
   busy = true;
-  const g = game(id);
+  const g = game(id), home = view === 'home', plain = calm || !S.settings.effects;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   Sound('launch');
   const b = $('launch').getBoundingClientRect();
-  const from = view === 'home' ? [(b.left + b.width / 2) / innerWidth, (b.top + b.height / 2) / innerHeight] : [0.5, 0.5];
-  Effects.flood({ color: g.accent, ring: g.color, accent: g.color, ink: inkOn(g.accent), fx: g.fx, from });
-  document.body.classList.add('starting');
-  $('start-world').replaceChildren(toy(id, true));
-  $('start-text').textContent = `Starting ${g.title}`;
+  Effects.flood({ color: g.accent, ring: g.color, accent: g.color, ink: inkOn(g.accent), fx: g.fx, from: home ? [(b.left + b.width / 2) / innerWidth, (b.top + b.height / 2) / innerHeight] : [0.5, 0.5] });
+
+  // The menu flies apart, and its little world moves to the middle. The loading scene takes over from there.
+  const old = home ? $('tilt').querySelector('.toy:not(.out)') : $('cards').querySelector(`[data-id="${id}"] .toy`);
+  const was = old?.getBoundingClientRect();
+  const mine = home && old?.src.includes(`/${id}.`) ? old : toy(id, true);
+  const stage = $('start-world');
+  mine.classList.remove('in');
+  stage.replaceChildren(mine);
+  if (mine.play) mine.play().catch(() => {});
+  $('start-text').textContent = `Loading ${g.title}`;
   $('starting').hidden = false;
-  const [r] = await Promise.all([hub.launch(id), wait(S.settings.effects && !calm ? 2300 : 900)]);
+  document.body.classList.toggle('plain', plain);
+  document.body.classList.add('starting');
+  const box = (n) => { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
+  const world = box(stage), text = box($('start-text'));
+  if (was && !plain) stage.animate({ transform: [`translate(${was.x + was.width / 2 - world.x - world.w / 2}px, ${was.y + was.height / 2 - world.y - world.h / 2}px) scale(${was.width / world.w})`, 'none'] }, { duration: 680, easing: 'cubic-bezier(.3, 1.35, .5, 1)' });
+  const r = await hub.launch(id, { world, text, time: mine.currentTime || 0, at: Date.now(), calm: plain, ink: inkOn(g.color), accentInk: inkOn(g.accent) });
+
+  if (r.away) { // the menu puts itself back together when you come back from the game
+    for (let i = 0; i < 15 && !document.hidden; i++) await wait(100);
+    while (document.hidden) await new Promise((ok) => document.addEventListener('visibilitychange', ok, { once: true }));
+  }
+  covered(false);
   document.body.classList.remove('starting');
   $('starting').hidden = true;
-  $('start-world').replaceChildren();
-  Effects.flood({ color: g.color, accent: g.accent, ink: inkOn(g.color), fx: g.fx, from: [0.5, 0.5] });
+  if (mine === old && pick === id && !$('tilt').querySelector('.toy:not(.out)')) { $('tilt').append(mine); mine.classList.add('in'); if (mine.play) mine.play().catch(() => {}); } else stage.replaceChildren();
+  const now = game();
+  Effects.flood({ color: now.color, accent: now.accent, ink: inkOn(now.color), fx: now.fx, from: [0.5, 0.5] });
   busy = false;
   if (!r.ok) {
     const fixes = {
@@ -253,7 +271,7 @@ async function launch(id) {
         ok ? launch(id) : oops('The add-ons couldn\'t be installed. Check the internet connection and try again.');
       }],
     };
-    oops(r.message, fixes[r.fix]);
+    if (r.message) oops(r.message, fixes[r.fix]);
   }
 }
 async function install(id) {
@@ -349,12 +367,13 @@ function openSettings() {
     el('h3', {}, 'Look'),
     line('Moving worlds', 'Turn some off if the computer feels slow', seg('Moving worlds', s.worlds, [['all', 'All'], ['picked', 'Just the big one'], ['off', 'Off']], set('worlds'))),
     line('Colour splashes and floating bits', null, flip('Colour splashes and floating bits', s.effects, set('effects'))),
-    line('Full screen', 'F11 does this too', flip('Full screen', s.fullscreen, set('fullscreen'))),
+    line('Hub in full screen', 'F11 does this too', flip('Hub in full screen', s.fullscreen, set('fullscreen'))),
     el('h3', {}, 'Sound'),
     line('Sound effects', null, flip('Sound effects', s.sound, set('sound'))),
     line('Volume', null, vol),
     el('h3', {}, 'When a game starts'),
     line('The hub should', null, seg('When a game starts', s.onLaunch, [['minimise', 'Get out of the way'], ['stay', 'Stay open'], ['close', 'Close']], set('onLaunch'))),
+    line('Make every game full screen', 'Once it has loaded. Alt+F4 closes a game. In Roblox games, press F11 instead', flip('Make every game full screen', s.fullGames, set('fullGames'))),
     line('Open the hub when Windows starts', null, flip('Open the hub when Windows starts', s.startWithWindows, set('startWithWindows'))),
     el('h3', {}, 'Finding games'),
     line(S.scanning ? 'Looking…' : `${ready} of ${S.games.length} games ready to play`, 'The hub checks installed apps, shortcuts and your drives', small('Look again', async () => { const r = await hub.rescan(); say(`Found ${r.found} games on this computer.`); })),
@@ -486,6 +505,8 @@ function refresh(open) {
   if (i >= 0) all()[i]?.focus({ focusVisible: false });
 }
 hub.on('state', (s) => { if (S) update(s); });
+const covered = (on) => { Effects.rest(on); for (const v of $('starting').querySelectorAll('video')) on ? v.pause() : v.play().catch(() => {}); };
+hub.on('covered', covered);
 hub.on('update', (u) => { if (S) onUpdate(u); });
 hub.on('progress', (p) => { progress[p.id] = p; if (p.id === pick) paintButton(); });
 hub.on('ended', ({ id, crashed, tail }) => { if (crashed) oops(`${game(id).title} closed right after it started.${tail ? ` It said: ${tail}` : ''}`, ['Open folder', () => hub.openFolder(id)]); });
