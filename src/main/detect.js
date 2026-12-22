@@ -171,6 +171,7 @@ function scanRoots(driveList, settings) {
 
 // ---- things other than files
 async function robloxReady() {
+  if (process.env.HUB_NO_ROBLOX && await exists(process.env.HUB_NO_ROBLOX)) return false; // for testing: acts as if it isn't here while this file is
   const out = await run('reg', ['query', 'HKCU\\Software\\Classes\\roblox-player\\shell\\open\\command', '/ve']);
   const m = /"([^"]+\.exe)"/i.exec(out);
   return !!m && exists(m[1]);

@@ -46,7 +46,7 @@ async function set(d) {
   Effects.enable(!calm);
   Effects.stage([0.5, 0.56]);
   Effects.flood({ color: scene.accent, ring: scene.accent, accent: scene.color, ink: scene.accentInk, fx: scene.fx });
-  $('start-text').textContent = `Loading ${scene.title}`;
+  $('start-text').textContent = scene.words;
   let art;
   if (scene.moving) {
     art = Object.assign(document.createElement('video'), { src: `../../assets/previews/${scene.id}.webm`, loop: true, muted: true, playsInline: true });

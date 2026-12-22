@@ -250,3 +250,11 @@ test('the hub can see real windows on this computer', () => {
   assert.strictEqual(eyes.fills({ x: -8, y: -31, w: 2576, h: 1479 }, full), true);
   assert.strictEqual(eyes.fills({ x: 0, y: 0, w: 2560, h: 1392 }, full), false, 'the taskbar still shows');
 });
+
+test('Roblox games open in the app, or in the browser when there\'s no app', async () => {
+  const opened = [];
+  const ctx = (roblox) => ({ settings: {}, logDir: tmp(), roblox, shell: { openExternal: async (u) => { opened.push(u); } } });
+  assert.deepStrictEqual(await launch(G('blockcraft'), undefined, ctx(true)), { done: null, exe: 'robloxplayerbeta.exe' });
+  assert.deepStrictEqual(await launch(G('blockcraft'), undefined, ctx(false)), { done: null, browser: true });
+  assert.deepStrictEqual(opened, ['roblox://experiences/start?placeId=116702321774247', 'https://play.roblox.com/games/start?placeId=116702321774247']);
+});

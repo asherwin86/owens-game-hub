@@ -22,7 +22,8 @@ const SHOTS = fs.readdirSync(path.join(__dirname, '../../assets/shots')).sort();
 const byId = new Map(games.map((g) => [g.id, g]));
 const running = new Map();     // id -> { since }
 const installs = new Map();    // id -> AbortController
-let store, win, places = {}, roblox = false, scanning = null, updater = null;
+let store, win, places = {}, scanning = null, updater = null;
+let roblox = null; // is the Roblox app here? null until we've looked
 
 const send = (ch, data) => { if (win && !win.isDestroyed()) win.webContents.send(ch, data); };
 
@@ -33,7 +34,8 @@ function view(g) {
     id: g.id, title: g.title, kind: g.kind, genre: g.genre, color: g.color, accent: g.accent, fx: g.fx,
     tagline: g.tagline, about: g.about, controls: g.controls,
     by: s.settings.makers[g.id] || g.by,
-    ready: g.kind === 'roblox' ? roblox : !!at,
+    ready: g.kind === 'roblox' || !!at, // Roblox games run in the browser when the app isn't here
+    inBrowser: g.kind === 'roblox' && roblox === false,
     path: at?.path || null, how: at?.how || null,
     shots: SHOTS.filter((f) => f.startsWith(g.id + '-')),
     canInstall: !!g.get, needs: g.needs || null, place: g.place || null,
@@ -50,16 +52,15 @@ function look({ fresh = false } = {}) {
   if (scanning) return scanning;
   scanning = (async () => {
     push();
-    const [r, rb] = await Promise.all([
+    const [r] = await Promise.all([
       detectAll({
         games, settings: store.data.settings, cache: fresh ? {} : store.data.found,
         readLink: (p) => shell.readShortcutLink(p),
         report: (partial) => { places = fresh ? { ...places, ...partial } : partial; push(); },
       }),
-      robloxReady(),
+      robloxReady().then((yes) => { roblox = yes; push(); }),
     ]);
     places = r.result;
-    roblox = rb;
     store.data.found = Object.fromEntries(Object.entries(places).map(([id, v]) => [id, v.path]));
     store.save();
     return { found: Object.keys(places).length, stats: r.stats };
@@ -79,8 +80,8 @@ async function start(id, from) {
   if (running.has(id)) return { ok: false, message: `${g.title} is already open.` };
   const other = clash(g, games, (x) => running.has(x));
   if (other) return { ok: false, message: `Close ${other.title} first. It shares its saves with ${g.title}, so only one can be open.` };
-  if (g.kind === 'roblox' && !roblox) { shell.openExternal('https://www.roblox.com/download'); return { ok: false, message: 'Install Roblox from the page that just opened, then try again.' }; }
   starting = true;
+  if (g.kind === 'roblox') roblox = await robloxReady(); // it may have been installed or removed since we looked
   const began = Date.now(), calm = !!from?.calm;
   const stop = new AbortController();
   const full = store.data.settings.fullGames && !!eyes && g.kind !== 'roblox'; // Roblox games have their own full-screen key
@@ -93,8 +94,8 @@ async function start(id, from) {
     onTop = cover && setInterval(cover.top, 120);
     if (cover) setTimeout(() => { if (starting && !moved) send('covered', true); }, 650); // nobody can see the hub now, so let the game have the graphics card
 
-    const { done, pid, page, exe } = await launch(g, places[id]?.path, {
-      settings: store.data.settings, logDir: path.join(app.getPath('userData'), 'logs'), shell, BrowserWindow, icon: ICON,
+    const { done, pid, page, exe, browser } = await launch(g, places[id]?.path, {
+      settings: store.data.settings, logDir: path.join(app.getPath('userData'), 'logs'), shell, BrowserWindow, icon: ICON, roblox,
       size: full ? screen.dipToScreenRect(null, screen.getPrimaryDisplay().bounds) : null,
     });
     store.played(id);
@@ -117,7 +118,7 @@ async function start(id, from) {
     push();
 
     let seen = { window: null };
-    if (cover) {
+    if (cover && !browser) { // a browser may only open a new tab, so there's no window of its own to watch
       const look = { pid: page ? process.pid : pid, exe, ignore: before, eyes };
       const hwnd = page ? Number(page.getNativeWindowHandle().readBigUInt64LE()) : null;
       seen = await untilLoaded({
@@ -169,7 +170,7 @@ const WEB_READY = `(() => { const b = document.querySelector('#unity-loading-bar
 function sceneFor(g, from, calm) {
   const s = store.data.settings;
   return {
-    id: g.id, title: g.title, color: g.color, ink: hex(from?.ink), accent: g.accent, accentInk: hex(from?.accentInk), fx: g.fx, calm,
+    id: g.id, words: `${g.kind === 'roblox' && !roblox ? 'Opening' : 'Loading'} ${g.title}`, color: g.color, ink: hex(from?.ink), accent: g.accent, accentInk: hex(from?.accentInk), fx: g.fx, calm,
     moving: !calm && s.worlds !== 'off', volume: s.sound ? s.volume : 0,
     world: area(from?.world), text: area(from?.text), time: Number(from?.time) || 0, at: Number(from?.at) || Date.now(),
   };
@@ -200,6 +201,7 @@ function createWindow() {
   win.on('closed', () => { win = null; });
   for (const ev of ['focus', 'blur', 'enter-full-screen', 'leave-full-screen', 'restore']) win.on(ev, taskbar);
   win.webContents.on('did-finish-load', taskbar);
+  win.on('focus', async () => { if (roblox === false && await robloxReady()) { roblox = true; push(); } }); // you may be back from installing it
   for (const ev of ['enter-full-screen', 'leave-full-screen']) win.on(ev, () => { store.data.settings.fullscreen = win.isFullScreen(); store.save(); push(); });
   if (process.env.HUB_DEVTOOLS) win.webContents.openDevTools({ mode: 'detach' });
 }
@@ -258,6 +260,7 @@ const api = {
     store.save(); push();
     return { ok: true };
   },
+  getRoblox: () => shell.openExternal('https://www.roblox.com/download'),
   openFolder: (id) => { if (places[id]) shell.showItemInFolder(places[id].path); },
   addFolder: async () => {
     const f = await pickFolder('Pick a folder to look for games in');

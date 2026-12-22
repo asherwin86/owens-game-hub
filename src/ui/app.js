@@ -93,10 +93,9 @@ function statusText(g) {
   if (g.installing) { const p = progress[g.id]; return p?.step === 'unpack' ? 'Unpacking…' : p?.total ? `Downloading ${Math.round((p.got / p.total) * 100)}%` : 'Downloading…'; }
   if (!g.ready) {
     if (S.scanning) return 'Looking for it on this computer…';
-    if (g.kind === 'roblox') return 'Needs Roblox, which isn\'t on this computer yet';
     return g.canInstall ? (g.needs ? `Not on this computer yet. It also needs ${g.needs}` : 'Not on this computer yet') : 'Not on this computer. If you have it, use the ⋯ button to show the hub where it is';
   }
-  const bits = [g.kind === 'roblox' ? 'Plays in Roblox' : 'Already on this computer'];
+  const bits = [g.inBrowser ? 'Opens in your browser. You need a Roblox account' : g.kind === 'roblox' ? 'Plays in Roblox' : 'Already on this computer'];
   if (g.stats?.seconds > 0) bits.push(`played for ${minutes(g.stats.seconds)}`);
   if (g.stats?.last) bits.push(`last opened ${ago(g.stats.last)}`);
   return bits.join(', ');
@@ -104,8 +103,7 @@ function statusText(g) {
 function action(g) {
   if (g.running) return { label: 'Playing', disabled: true, icon: 'play' };
   if (g.installing) return { label: 'Cancel', icon: 'close', run: () => hub.cancelInstall(g.id) };
-  if (g.ready) return { label: 'Launch', icon: 'play', run: () => launch(g.id) };
-  if (g.kind === 'roblox') return { label: 'Get Roblox', icon: 'get', run: () => launch(g.id) };
+  if (g.ready) return { label: g.inBrowser ? 'Play in browser' : 'Launch', icon: 'play', run: () => launch(g.id) };
   if (S.scanning) return { label: 'Looking…', disabled: true, icon: 'find' };
   if (g.canInstall) { const mb = sizes[g.id]?.size; return { label: mb ? `Install, ${Math.round(mb / 1048576)} MB` : 'Install', icon: 'get', run: () => install(g.id) }; }
   return { label: 'Find it', icon: 'find', run: () => locate(g.id) };
@@ -176,7 +174,7 @@ function paintPicked() {
 }
 function badge(g) {
   if (g.running) return el('span', { class: 'badge on', title: 'Playing now' });
-  if (!g.ready && !S.scanning) return el('span', { class: 'badge', title: 'Not on this computer yet' }, icon(g.canInstall || g.kind === 'roblox' ? 'get' : 'find'));
+  if (!g.ready && !S.scanning) return el('span', { class: 'badge', title: 'Not on this computer yet' }, icon(g.canInstall ? 'get' : 'find'));
   return null;
 }
 let listKey = '';
@@ -240,7 +238,7 @@ async function launch(id) {
   mine.classList.remove('in');
   stage.replaceChildren(mine);
   if (mine.play) mine.play().catch(() => {});
-  $('start-text').textContent = `Loading ${g.title}`;
+  $('start-text').textContent = `${g.inBrowser ? 'Opening' : 'Loading'} ${g.title}`;
   $('starting').hidden = false;
   document.body.classList.toggle('plain', plain);
   document.body.classList.add('starting');
@@ -341,6 +339,8 @@ function openOptions() {
   if (g.kind !== 'roblox') {
     rows.push(line(g.ready ? 'Where it is' : 'Not found yet', g.ready ? `${g.path}` : 'If it\'s on this computer, show the hub where', el('div', { class: 'seg' }, small('Change', () => locate(g.id)))));
     if (g.ready) rows.push(line('Game folder', HOW[g.how], small('Open folder', () => hub.openFolder(g.id))));
+  } else {
+    rows.push(g.inBrowser ? line('Opens in your browser', 'Install the Roblox app and the hub will use that instead', small('Get the app', () => hub.getRoblox())) : line('Opens in the Roblox app', 'If the app is ever removed, the hub uses your browser', null));
   }
   rows.push(line('Hide from the hub', 'You can still find it by searching', flip('Hide from the hub', g.hidden, (v) => hub.hide(g.id, v))));
   openSheet('options', `${g.title} options`, rows);

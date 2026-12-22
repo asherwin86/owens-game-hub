@@ -89,7 +89,7 @@ const PORTS = { 'island-kart-rush': 47911, 'kart-circuit': 47912 };
 const clash = (game, games, isRunning) => (game.shares ? games.find((g) => g !== game && g.shares === game.shares && isRunning(g.id)) : null) || null;
 
 /**
- * Starts a game. Resolves once it has started with { done, pid | page | exe }: `done` settles when the
+ * Starts a game. Resolves once it has started with { done, pid | page | exe | browser }: `done` settles when the
  * game closes (null if Windows doesn't let us know), and the rest says how to find its window. Throws an Error with a plain message (and .fix) if it can't start.
  */
 async function launch(game, file, ctx) {
@@ -97,6 +97,10 @@ async function launch(game, file, ctx) {
   const fail = (msg, fix) => Object.assign(new Error(msg), { fix });
 
   if (game.kind === 'roblox') {
+    if (ctx.roblox === false) { // no Roblox app: the same game runs on Roblox's own site
+      await shell.openExternal(`https://play.roblox.com/games/start?placeId=${game.place}`);
+      return { done: null, browser: true };
+    }
     await shell.openExternal(`roblox://experiences/start?placeId=${game.place}`);
     return { done: null, exe: 'robloxplayerbeta.exe' };
   }

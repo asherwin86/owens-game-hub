@@ -51,4 +51,4 @@ The sounds and the icon are made with Python (`tools/make_sounds.py`, `tools/mak
 
 - Traffic: nothing if you got it from the hub. The plain code needs Python with the add-ons in its `requirements.txt`
 - Space City Racing: nothing if you got it from the hub. Owen's own project folder needs Unreal Engine 5
-- Roblox games: Roblox
+- Roblox games: a Roblox account. They open in the Roblox app if it's installed, and in the web browser if it isn't
