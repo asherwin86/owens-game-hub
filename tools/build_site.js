@@ -1,10 +1,13 @@
 // Builds the "Play now" web page into dist/site from the hub's own list of games.
-//   node tools/build_site.js [folder with Island Kart Rush's web build]
+//   node tools/build_site.js [game=folder ...]      for example sky-hop-party="D:/SkyHopParty/WebBuild"
+// Unity web builds aren't kept in this repo. Name a game and its build folder to pack it again.
+// Leave it out and the copy that's already on the gh-pages branch stays as it is.
 // Needs ffmpeg on the PATH: the page gets smaller copies of the hub's animations, so it loads quickly.
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
 const games = require('../src/main/catalog');
+const packUnity = require('./pack_unity');
 
 const root = path.join(__dirname, '..'), out = path.join(root, 'dist', 'site');
 const URL = 'https://asherwin86.github.io/owens-game-hub/';
@@ -12,9 +15,11 @@ const REPO = 'https://github.com/asherwin86/owens-game-hub';
 const WHO = { owen: 'Owen', jack: 'Jack', both: 'Owen and Jack' };
 const by = (id) => games.find((g) => g.id === id);
 
-// The games that run on a web page, in the order they're shown.
+// The games that run on a web page, in the order they're shown. A Unity game that lives on this site has a tip for its loading screen.
 const BROWSER = [
   { id: 'cleared-to-land', url: 'cleared-to-land/', note: 'Best on a computer, with a keyboard or a controller', fresh: true },
+  { id: 'tag-game', url: 'https://owen-tag-game.onrender.com/#play', note: 'Phone, tablet or computer. Press Play Tag Game on the next page' },
+  { id: 'sky-hop-party', url: 'sky-hop-party/', note: 'Phone, tablet or computer', tip: 'Playing online? Use a nickname. Everyone in your race can see it.' },
   { id: 'mimi-51', url: 'https://www.lightningreward.com/', note: 'Phone, tablet or computer' },
   { id: 'kart-circuit', url: 'https://owen14246.itch.io/kart-circuit', note: 'Best on a computer. Press Run game on the next page' },
   { id: 'mimi-100', url: 'https://mimi-games-hzi0.onrender.com/', note: 'Phone, tablet or computer' },
@@ -49,7 +54,8 @@ const tile = (g) => `
 const chip = (g) => `
       <li style="${paint(g)}">${world(g)}<strong>${esc(g.title)}</strong></li>`;
 
-const about = 'Five games run right in your browser. Nothing to install and no account to make.';
+const NUMBER = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve'];
+const about = `${NUMBER[BROWSER.length]} games run right in your browser. Nothing to install and no account to make.`;
 // How big the hub's installer is, to the nearest 10 MB. `npm run dist` writes it down.
 const bytes = Number(/^\s+size: (\d+)/m.exec(fs.readFileSync(path.join(root, 'dist/latest.yml'), 'utf8'))[1]);
 const html = `<!doctype html>
@@ -84,7 +90,7 @@ const html = `<!doctype html>
 
     <section class="block">
       <h2>On Roblox</h2>
-      <p>Eight more, free to play with a Roblox account. <span class="computer">On a computer they run right in your browser, so you don't need the Roblox app.</span></p>
+      <p>${NUMBER[roblox.length]} more, free to play with a Roblox account. <span class="computer">On a computer they run right in your browser, so you don't need the Roblox app.</span></p>
       <ul class="tiles">${roblox.map(tile).join('')}
       </ul>
     </section>
@@ -131,9 +137,13 @@ async function shrink(g) {
 (async () => {
   const todo = [...games];
   await Promise.all(Array.from({ length: 4 }, async () => { for (let g; (g = todo.shift());) await shrink(g); }));
-  const kart = process.argv[2];
-  if (kart) for (const f of ['index.html', 'Build', 'TemplateData']) fs.cpSync(path.join(kart, f), path.join(out, 'island-kart-rush', f), { recursive: true });
-  else console.log('No folder given, so Island Kart Rush was left out.');
+  const given = new Map(process.argv.slice(2).map((a) => a.split(/=(.*)/s)));
+  for (const { id, tip } of BROWSER.filter((b) => b.tip)) {
+    if (!given.has(id)) { console.log(`${by(id).title}: no folder given, so keep the copy that's online.`); continue; }
+    const g = by(id);
+    const size = packUnity(given.get(id), path.join(out, id), { ID: id, TITLE: esc(g.title), WHO: WHO[g.by], TAGLINE: esc(g.tagline), TIP: esc(tip), COLOR: g.color, INK: inkOn(g.color), ACCENT: g.accent, URL: `${URL}${id}/`, SHARE: `${URL}share.jpg` });
+    console.log(`${g.title}: packed, ${(size / 1e6).toFixed(1)} MB to download.`);
+  }
   const size = (d) => fs.readdirSync(d, { withFileTypes: true }).reduce((n, f) => n + (f.isDirectory() ? size(path.join(d, f.name)) : fs.statSync(path.join(d, f.name)).size), 0);
   console.log('Built', out, `(animations ${(size(path.join(out, 'worlds')) / 1e6).toFixed(1)} MB)`);
 })().catch((e) => { console.error(e.message); process.exit(1); });

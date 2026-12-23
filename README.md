@@ -49,7 +49,7 @@ The sounds and the icon are made with Python (`tools/make_sounds.py`, `tools/mak
 
 ## The web page
 
-`node tools/build_site.js <Island Kart Rush web build>` builds the "Play now" page into `dist/site` from the same list of games. The page's look is in `site`. What's online is the `gh-pages` branch.
+`node tools/build_site.js sky-hop-party=<its Unity web build>` builds the "Play now" page into `dist/site` from the same list of games. Leave the Unity build out to keep the copy that's already online. `site/unity.html` is the loading screen Unity games get. The page's look is in `site`. What's online is the `gh-pages` branch.
 
 ## What some games need
 

@@ -78,7 +78,7 @@ module.exports = [
   {
     id: 'sky-hop-party', title: 'Sky Hop Party', by: 'owen', kind: 'app', genre: 'Platformer',
     color: '#FFB3D4', accent: '#7A2BD6', fx: 'confetti',
-    tagline: 'Race seven others across floating islands.',
+    tagline: 'Race across floating islands. First to the flag wins.',
     about: 'An obstacle race in the sky. Hop between pastel islands, time the moving ones, hit every checkpoint and touch the flag first. Fall off and you go back to the last checkpoint. Race bots called Waffle, Nimbus and Bumble, or play online.',
     controls: [['Move', 'WASD or left stick'], ['Jump', 'Space or A'], ['Turn the camera', 'Q / E or hold right mouse']],
     find: { exe: ['SkyHopParty.exe'] },

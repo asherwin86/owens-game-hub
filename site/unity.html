@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>%TITLE%, a game made by %WHO%</title>
+<meta name="description" content="%TAGLINE%">
+<meta property="og:type" content="website">
+<meta property="og:title" content="%TITLE%, a game made by %WHO%">
+<meta property="og:description" content="%TAGLINE%">
+<meta property="og:url" content="%URL%">
+<meta property="og:image" content="%SHARE%">
+<meta name="theme-color" content="%COLOR%">
+<link rel="icon" href="../icon.png">
+<link rel="preload" href="../archivo.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  @font-face { font-family: Archivo; src: url(../archivo.woff2) format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: %COLOR%; color: %INK%; font: 600 17px/1.45 Archivo, "Segoe UI", system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; outline: none; touch-action: none; }
+  #load { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 16px 24px; text-align: center; background: %COLOR%; transition: opacity .35s; }
+  #load.done { opacity: 0; }
+  #load img { width: min(600px, 86vw, 64vh); height: auto; animation: float 4.5s ease-in-out infinite; }
+  h1 { font-size: clamp(32px, 6vw, 72px); font-stretch: 125%; font-weight: 900; letter-spacing: -.015em; line-height: 1.05; }
+  progress { appearance: none; width: min(340px, 74vw); height: 12px; margin-top: 8px; border: 0; border-radius: 9px; overflow: hidden; background: color-mix(in srgb, %INK% 16%, transparent); }
+  progress::-webkit-progress-bar { background: transparent; }
+  progress::-webkit-progress-value { background: %ACCENT%; border-radius: 9px; transition: width .2s; }
+  progress::-moz-progress-bar { background: %ACCENT%; border-radius: 9px; }
+  #say { max-width: 40ch; }
+  #tip { max-width: 44ch; font-size: 15.5px; }
+  .note { position: fixed; inset: 34% 0 auto; width: fit-content; max-width: calc(100% - 32px); margin: 0 auto; padding: 14px 20px; border: 0; border-radius: 16px; background: #14161c; color: #fffdf8; font: inherit; cursor: pointer; }
+  /* phones held upright: the game fits, but it's small. The note sits in the middle, clear of the buttons */
+  #turn { display: none; }
+  @media (orientation: portrait) and (pointer: coarse) { .playing #turn { display: block; } }
+  @media (max-height: 480px) { #load { gap: 6px; } #load img { width: 50vh; } #load h1 { font-size: 30px; } }
+  @keyframes float { 50% { transform: translateY(-2.5%); } }
+  @media (prefers-reduced-motion: reduce) { #load img { animation: none; } }
+</style>
+</head>
+<body>
+<canvas id="unity-canvas" tabindex="-1"></canvas>
+<div id="load">
+  <img src="../worlds/%ID%.webp" alt="" width="800" height="600">
+  <h1>%TITLE%</h1>
+  <progress max="1" value="0" aria-label="Loading %TITLE%"></progress>
+  <p id="say" role="status">Loading</p>
+  <p id="tip">%TIP%</p>
+</div>
+<button class="note" id="turn" type="button">Turn your phone sideways for a bigger picture</button>
+<button class="note" id="broken" type="button" hidden>The game stopped working. Press here to start it again.</button>
+<script>
+// Newer Chrome and Edge can pause WebAssembly. Unity 6.7 uses that, but then crashes on the first touch.
+// Without it, Unity does what it already does on Safari and Firefox.
+delete WebAssembly.promising; delete WebAssembly.Suspending;
+</script>
+<script src="Build/game.loader.js"></script>
+<script>
+const $ = (s) => document.querySelector(s), canvas = $('canvas'), bar = $('progress');
+const SIZE = %SIZE%; // bytes to download
+let got = 0;
+const stop = (why) => { $('#say').textContent = why; bar.remove(); $('#tip').remove(); };
+
+// The game's files are stored squeezed. This downloads one, unpacks it and gives Unity an address for it.
+async function file(name, type) {
+  const r = await fetch('Build/' + name);
+  if (!r.ok) throw new Error(name + ' ' + r.status);
+  const count = new TransformStream({ transform(part, to) { got += part.length; bar.value = got / SIZE * 0.85; to.enqueue(part); } });
+  const data = await new Response(r.body.pipeThrough(count).pipeThrough(new DecompressionStream('gzip'))).blob();
+  return URL.createObjectURL(new Blob([data], { type }));
+}
+
+(async () => {
+  if (!document.createElement('canvas').getContext('webgl2') || !window.DecompressionStream) return stop('This browser can\'t run the game. Try the newest Chrome, Edge, Firefox or Safari.');
+  let files;
+  try {
+    files = await Promise.all([file('game.data.bin', 'application/octet-stream'), file('game.framework.bin', 'text/javascript'), file('game.wasm.bin', 'application/wasm')]);
+  } catch (e) { console.error(e); return stop('The game couldn\'t load. Check your internet, then reload the page.'); }
+  $('#say').textContent = 'Starting';
+  try {
+    const [dataUrl, frameworkUrl, codeUrl] = files;
+    await createUnityInstance(canvas, {
+      arguments: [], dataUrl, frameworkUrl, codeUrl, streamingAssetsUrl: 'StreamingAssets', companyName: '%COMPANY%', productName: '%PRODUCT%', productVersion: '%VERSION%',
+      devicePixelRatio: Math.min(devicePixelRatio || 1, 2), cacheControl: () => 'no-store', showBanner: (m, kind) => console[kind === 'error' ? 'error' : 'warn'](m),
+      errorHandler: (m) => { console.error(m); $('#broken').hidden = false; return true; }, // instead of Unity's pop-up box
+    }, (p) => { bar.value = 0.85 + p * 0.15; });
+  } catch (e) { console.error(e); return stop('The game couldn\'t start. Reload the page, or try a newer browser.'); }
+  files.forEach(URL.revokeObjectURL);
+  document.body.classList.add('playing');
+  $('#load').classList.add('done');
+  setTimeout(() => $('#load').remove(), 400);
+  canvas.focus();
+})();
+$('#turn').addEventListener('click', () => { $('#turn').remove(); canvas.focus(); });
+$('#broken').addEventListener('click', () => location.reload());
+</script>
+</body>
+</html>
