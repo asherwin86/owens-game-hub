@@ -16,11 +16,13 @@ header p { grid-column: 1; font-size: clamp(17px, 1.5vw, 21px); max-width: 44ch;
 #share, .button { display: inline-flex; align-items: center; justify-content: center; min-height: 54px; padding: 0 26px; border: 0; border-radius: 16px; background: var(--ink); color: var(--paper); font-family: inherit; font-size: 16px; font-weight: 800; text-decoration: none; cursor: pointer; transition: transform .25s var(--spring); }
 #share:hover, .button:hover { transform: scale(1.04); }
 
-/* the four you can play right here */
+/* the ones you can play right here. The newest gets the whole width */
 .panels { display: grid; grid-template-columns: 1fr 1fr; }
 .panel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); align-items: center; gap: 12px; min-height: min(46vw, 440px); padding: 28px 12px 28px var(--gut); background: var(--c); color: var(--k); text-decoration: none; overflow: hidden; }
 .panel .world { order: 2; --grow: 1.42; transform: scale(var(--grow)); transition: transform .45s var(--spring); }
 .panel .words { position: relative; z-index: 1; }
+.panel.wide { grid-column: 1 / -1; min-height: min(40vw, 640px); grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
+.panel.wide .world { --grow: 1.12; max-width: 900px; width: 100%; justify-self: center; } .panel.wide strong { font-size: clamp(34px, 4.6vw, 76px); } .panel.wide .words > span { font-size: clamp(18px, 1.5vw, 23px); max-width: 26ch; }
 .panel:hover .world { transform: scale(calc(var(--grow) * 1.06)) translateY(-1.5%); }
 .panel:focus-visible { outline-color: var(--k); outline-offset: -10px; }
 .words { display: grid; justify-items: start; gap: 8px; }
@@ -55,10 +57,10 @@ h2 { font-size: clamp(28px, 3.6vw, 50px); text-wrap: balance; }
 .block > .fine { margin-top: 16px; font-size: 15.5px; max-width: 58ch; }
 footer { padding: 26px var(--gut) 34px; font-size: 15.5px; font-weight: 600; }
 
-@media (max-width: 1100px) { .panel { grid-template-columns: 1fr; align-content: end; padding: 14px 24px 28px; } .panel .world { order: 0; --grow: 1.15; width: min(100%, 360px); margin: 0 auto; } .tiles { grid-template-columns: repeat(2, 1fr); } .chips { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 1100px) { .panel:not(.wide) { grid-template-columns: 1fr; align-content: end; padding: 14px 24px 28px; } .panel:not(.wide) .world { order: 0; --grow: 1.15; width: min(100%, 360px); margin: 0 auto; } .tiles { grid-template-columns: repeat(2, 1fr); } .chips { grid-template-columns: repeat(3, 1fr); } }
 @media (max-width: 640px) {
   header { grid-template-columns: 1fr; gap: 10px; } #share { grid-column: 1; grid-row: auto; justify-self: start; margin-top: 6px; min-height: 48px; padding: 0 20px; }
-  .panels { grid-template-columns: 1fr; } .panel { grid-template-columns: 1fr 42%; align-content: center; align-items: center; gap: 4px; min-height: 0; padding: 24px 6px 24px var(--gut); } .panel .world { order: 2; --grow: 1.5; width: 100%; margin: 0; }
+  .panels { grid-template-columns: 1fr; } .panel, .panel.wide, .panel:not(.wide) { grid-template-columns: 1fr 42%; align-content: center; align-items: center; gap: 4px; min-height: 0; padding: 24px 6px 24px var(--gut); } .panel .world, .panel.wide .world, .panel:not(.wide) .world { order: 2; --grow: 1.5; width: 100%; margin: 0; } .panel.wide strong { font-size: 32px; } .panel.wide .words > span { font-size: 16.5px; }
   .words strong { font-size: 29px; } .words > span { font-size: 16.5px; } .words em { font-size: 14px; } .go { min-height: 54px; font-size: 19px; }
   .tiles { gap: 12px; } .tile { padding: 0 14px 12px; border-radius: 20px; } .tile strong { font-size: 17.5px; } .tile > span:not(.world) { font-size: 14.5px; }
   .chips { grid-template-columns: repeat(2, 1fr); gap: 12px; } .button { width: 100%; padding: 0 16px; }

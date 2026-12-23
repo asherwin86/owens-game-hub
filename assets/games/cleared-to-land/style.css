@@ -103,3 +103,15 @@ body.clean #hud { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
 #card p.won { color: #14120a; }
+
+/* phones and small windows: the menu scrolls, and the map makes room */
+@media (max-width: 760px), (max-height: 520px) {
+  #menu { overflow-y: auto; grid-template-columns: minmax(0, 30rem) 1fr; pointer-events: auto; }
+  .desk { padding: 1.2rem 0 1.2rem 1.4rem; } .go { flex-shrink: 0; } .gear { position: fixed; top: 1.2rem; right: 1.4rem; }
+  #card { overflow-y: auto; }
+}
+@media (max-width: 760px) and (orientation: portrait) {
+  #menu { grid-template-columns: 1fr; } .desk { padding: 4.6rem 1.2rem 1.4rem; } .side { display: none; }
+  #radio { left: 1rem; right: 1rem; bottom: 6.6rem; width: auto; max-width: none; } #helpers { grid-template-columns: repeat(4, 1fr); left: 1rem; right: 1rem; bottom: 1rem; transform: none; }
+  #mini { bottom: auto; top: 8.6rem; right: 1rem; width: 7rem; height: 7rem; } #top { max-width: 92vw; }
+}

@@ -2,7 +2,7 @@
 
 One place to launch every game Owen and Jack have made.
 
-**[Play four of them in your browser](https://asherwin86.github.io/owens-game-hub/)**, with nothing to install.
+**[Play five of them in your browser](https://asherwin86.github.io/owens-game-hub/)**, with nothing to install.
 
 - **Launch** starts the game. Games already on the computer are found by themselves, so nothing gets installed twice.
 - The menu flies apart while the game loads, then its little world opens up into the real game. The hub waits until the game has a proper picture in its window, however long that takes.

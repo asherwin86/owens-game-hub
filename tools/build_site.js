@@ -1,7 +1,9 @@
 // Builds the "Play now" web page into dist/site from the hub's own list of games.
 //   node tools/build_site.js [folder with Island Kart Rush's web build]
+// Needs ffmpeg on the PATH: the page gets smaller copies of the hub's animations, so it loads quickly.
 const fs = require('fs');
 const path = require('path');
+const { execFile } = require('child_process');
 const games = require('../src/main/catalog');
 
 const root = path.join(__dirname, '..'), out = path.join(root, 'dist', 'site');
@@ -12,6 +14,7 @@ const by = (id) => games.find((g) => g.id === id);
 
 // The games that run on a web page, in the order they're shown.
 const BROWSER = [
+  { id: 'cleared-to-land', url: 'cleared-to-land/', note: 'Best on a computer, with a keyboard or a controller', fresh: true },
   { id: 'mimi-51', url: 'https://www.lightningreward.com/', note: 'Phone, tablet or computer' },
   { id: 'kart-circuit', url: 'https://owen14246.itch.io/kart-circuit', note: 'Best on a computer. Press Run game on the next page' },
   { id: 'mimi-100', url: 'https://mimi-games-hzi0.onrender.com/', note: 'Phone, tablet or computer' },
@@ -25,13 +28,13 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const lum = (h) => { const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const inkOn = (h) => ((lum(h) + 0.05) / (lum('#14161C') + 0.05) > 1.05 / (lum(h) + 0.05) ? '#14161C' : '#FFFFFF');
 const paint = (g) => `--c:${g.color};--k:${inkOn(g.color)}`;
-const world = (g, big, eager) => `<span class="world"><img src="worlds/${g.id}.webp" data-video="worlds/${g.id}${big ? '' : '-s'}.webm" alt="" width="800" height="600"${eager ? '' : ' loading="lazy"'}></span>`;
+const world = (g, eager) => `<span class="world"><img src="worlds/${g.id}.webp" data-video="worlds/${g.id}.webm" alt="" width="800" height="600"${eager ? '' : ' loading="lazy"'}></span>`;
 
-const panel = ({ id, url, note }, i) => { const g = by(id); return `
-      <a class="panel" style="${paint(g)}" href="${esc(url)}">
-        ${world(g, true, i < 2)}
+const panel = ({ id, url, note, fresh }, i) => { const g = by(id); return `
+      <a class="panel${fresh ? ' wide' : ''}" style="${paint(g)}" href="${esc(url)}">
+        ${world(g, i < 3)}
         <span class="words">
-          <small>${esc(g.genre)}, made by ${WHO[g.by]}</small>
+          <small>${fresh ? 'New. ' : ''}${esc(g.genre)}, made by ${WHO[g.by]}</small>
           <strong>${esc(g.title)}</strong>
           <span>${esc(g.tagline)}</span>
           <b class="go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg>Play</b>
@@ -46,7 +49,9 @@ const tile = (g) => `
 const chip = (g) => `
       <li style="${paint(g)}">${world(g)}<strong>${esc(g.title)}</strong></li>`;
 
-const about = 'Four games run right in your browser. Nothing to install and no account to make.';
+const about = 'Five games run right in your browser. Nothing to install and no account to make.';
+// How big the hub's installer is, to the nearest 10 MB. `npm run dist` writes it down.
+const bytes = Number(/^\s+size: (\d+)/m.exec(fs.readFileSync(path.join(root, 'dist/latest.yml'), 'utf8'))[1]);
 const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -90,7 +95,7 @@ const html = `<!doctype html>
       <ul class="chips">${rest.map(chip).join('')}
       </ul>
       <a class="button" id="download" href="${REPO}/releases/latest">Download for Windows</a>
-      <p class="fine">About 130 MB. The app isn't code-signed, so Windows may say "Windows protected your PC". Press <b>More info</b>, then <b>Run anyway</b>.</p>
+      <p class="fine">About ${Math.round(bytes / 1e7) * 10} MB. The app isn't code-signed, so Windows may say "Windows protected your PC". Press <b>More info</b>, then <b>Run anyway</b>.</p>
     </section>
   </main>
   <footer><a href="${REPO}">See how the hub is made</a></footer>
@@ -108,10 +113,27 @@ for (const f of ['style.css', 'page.js', 'share.jpg']) if (fs.existsSync(path.jo
 fs.copyFileSync(path.join(root, 'assets/fonts/archivo.woff2'), path.join(out, 'archivo.woff2'));
 fs.copyFileSync(path.join(root, 'assets/fonts/ARCHIVO-LICENSE.txt'), path.join(out, 'ARCHIVO-LICENSE.txt'));
 fs.copyFileSync(path.join(root, 'build/icon.png'), path.join(out, 'icon.png'));
-const big = new Set(BROWSER.map((b) => b.id));
-for (const g of games) for (const f of [`${g.id}.webp`, big.has(g.id) ? `${g.id}.webm` : `${g.id}-s.webm`]) fs.copyFileSync(path.join(root, 'assets/previews', f), path.join(out, 'worlds', f));
+for (const g of games) if (g.inside && BROWSER.some((b) => b.id === g.id)) fs.cpSync(path.dirname(path.join(root, 'assets', g.inside)), path.join(out, g.id), { recursive: true });
 
-const kart = process.argv[2];
-if (kart) for (const f of ['index.html', 'Build', 'TemplateData']) fs.cpSync(path.join(kart, f), path.join(out, 'island-kart-rush', f), { recursive: true });
-else console.log('No folder given, so Island Kart Rush was left out.');
-console.log('Built', out);
+// ---- smaller copies of the animations, kept in dist/site-worlds so they're only made once
+const keep = path.join(root, 'dist', 'site-worlds');
+fs.mkdirSync(keep, { recursive: true });
+const ff = (...a) => new Promise((ok, no) => execFile('ffmpeg', ['-v', 'error', '-y', ...a], (e, o, err) => (e ? no(new Error(err || e.message)) : ok())));
+async function shrink(g) {
+  const b = BROWSER.find((x) => x.id === g.id), [w, crf] = b?.fresh ? [1200, 34] : b ? [960, 34] : [480, 32]; // wide panel, panel, tile
+  const from = path.join(root, 'assets/previews', g.id), vid = path.join(keep, `${g.id}-${w}.webm`), pic = path.join(keep, `${g.id}-${w}.webp`), size = `scale=${w}:${w * 0.75}:flags=lanczos`;
+  const old = (f, src) => !fs.existsSync(f) || fs.statSync(f).mtimeMs < fs.statSync(src).mtimeMs;
+  if (old(vid, from + '.webm')) await ff('-c:v', 'libvpx-vp9', '-i', from + '.webm', '-vf', `fps=30,${size}`, '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-auto-alt-ref', '0', '-b:v', '0', '-crf', String(crf), '-row-mt', '1', '-cpu-used', '3', '-threads', '3', '-an', vid);
+  if (old(pic, from + '.webp')) await ff('-i', from + '.webp', '-vf', `scale=${Math.max(w, 640)}:-1:flags=lanczos`, '-c:v', 'libwebp', '-quality', '84', pic);
+  fs.copyFileSync(vid, path.join(out, 'worlds', `${g.id}.webm`)); fs.copyFileSync(pic, path.join(out, 'worlds', `${g.id}.webp`));
+}
+
+(async () => {
+  const todo = [...games];
+  await Promise.all(Array.from({ length: 4 }, async () => { for (let g; (g = todo.shift());) await shrink(g); }));
+  const kart = process.argv[2];
+  if (kart) for (const f of ['index.html', 'Build', 'TemplateData']) fs.cpSync(path.join(kart, f), path.join(out, 'island-kart-rush', f), { recursive: true });
+  else console.log('No folder given, so Island Kart Rush was left out.');
+  const size = (d) => fs.readdirSync(d, { withFileTypes: true }).reduce((n, f) => n + (f.isDirectory() ? size(path.join(d, f.name)) : fs.statSync(path.join(d, f.name)).size), 0);
+  console.log('Built', out, `(animations ${(size(path.join(out, 'worlds')) / 1e6).toFixed(1)} MB)`);
+})().catch((e) => { console.error(e.message); process.exit(1); });
