@@ -11,6 +11,8 @@ One place to launch every game Owen and Jack have made.
 - Pick a game with the mouse, the arrow keys or a controller. Enter (or A) launches it.
 - The **...** button on a game lets you change who made it, hide it, or show the hub where it is.
 
+**Cleared to Land**, the flying game, comes with the hub.
+
 ## Download
 
 Get **Owens-Game-Hub-Setup** from the [latest release](https://github.com/asherwin86/owens-game-hub/releases/latest) and open it. It's for Windows.
@@ -38,6 +40,8 @@ Hubs that are already installed find it by themselves. The `game-downloads` rele
 ## Add a game
 
 Add an entry to `src/main/catalog.js`, then put `<id>.webm`, `<id>-s.webm` and `<id>.webp` in `assets/previews`.
+A game that comes with the hub goes in `assets/games/<id>`, with `inside` in its entry instead of `find` and `get`.
+Cleared to Land is one: build it in its own folder, then `node tools/add_inside.js cleared-to-land <its dist folder>` copies it in.
 Screenshots go in `assets/shots` as `<id>-1.jpg`, `<id>-2.jpg` and so on. `npm test` tells you if anything is missing.
 
 The little moving worlds are made in Blender: `tools/render_worlds.py` renders them and `tools/encode_worlds.py` turns them into videos.

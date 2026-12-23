@@ -37,7 +37,7 @@ async function findPython(dir, chosen, modules) {
 // ---- web builds: a tiny server on this computer only
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.svg': 'image/svg+xml', '.data': 'application/octet-stream',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.glb': 'model/gltf-binary', '.txt': 'text/plain; charset=utf-8', '.data': 'application/octet-stream',
 };
 function serve(folder, port) {
   const root = path.resolve(folder);
@@ -83,7 +83,7 @@ async function openWeb(game, file, { BrowserWindow, shell, port, icon }) {
   return { page: win, done: new Promise((r) => win.once('closed', () => { server.closeAllConnections?.(); server.close(); r({ code: 0 }); })) };
 }
 
-const PORTS = { 'island-kart-rush': 47911, 'kart-circuit': 47912 };
+const PORTS = { 'island-kart-rush': 47911, 'kart-circuit': 47912, 'cleared-to-land': 47913 };
 
 // Some games share one save folder, and Windows only lets one of them be open at a time.
 const clash = (game, games, isRunning) => (game.shares ? games.find((g) => g !== game && g.shares === game.shares && isRunning(g.id)) : null) || null;

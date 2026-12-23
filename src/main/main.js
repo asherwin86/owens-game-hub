@@ -165,7 +165,7 @@ async function fillWith(seen, page, area, look) {
 }
 
 let closing = false;
-const WEB_READY = `(() => { const b = document.querySelector('#unity-loading-bar'); return !b || getComputedStyle(b).display === 'none'; })()`;
+const WEB_READY = `(() => { if (document.body?.dataset.hub === 'wait') return false; const b = document.querySelector('#unity-loading-bar'); return !b || getComputedStyle(b).display === 'none'; })()`;
 /** What the loading scene needs to carry on exactly where the hub's window left off. */
 function sceneFor(g, from, calm) {
   const s = store.data.settings;

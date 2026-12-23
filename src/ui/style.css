@@ -88,11 +88,11 @@ h1 { font-size: 84px; line-height: .93; margin: 6px 0 14px -.04em; text-wrap: ba
 .row::-webkit-scrollbar { display: none; }
 .tile { position: relative; flex: 0 0 132px; text-align: left; }
 .tile .face { display: block; position: relative; height: 76px; border-radius: 16px; background: var(--c); transition: transform .32s var(--spring); }
-.tile .toy { inset: auto -8px -2px; width: calc(100% + 16px); height: 122px; transition: transform .32s var(--spring); transform-origin: 50% 80%; }
+.tile .toy { inset: auto -8px -11px; width: calc(100% + 16px); height: 122px; transition: transform .32s var(--spring); transform-origin: 50% 80%; }
 .tile .name { display: block; margin-top: 7px; font-size: 13.5px; line-height: 1.25; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile:hover .face { transform: translateY(-4px); } .tile:hover .toy { transform: scale(1.09) translateY(-3px); }
 .tile[aria-pressed=true] .face { transform: translateY(-6px); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bg) 88%, var(--ink)), 0 0 0 6px var(--ink); }
-.tile[aria-pressed=true] .toy { transform: scale(1.14) translateY(-5px); }
+.tile[aria-pressed=true] .toy { transform: scale(1.1) translateY(-4px); }
 .tile:focus-visible { outline: 0; } .tile:focus-visible .face { box-shadow: 0 0 0 3px color-mix(in srgb, var(--bg) 88%, var(--ink)), 0 0 0 7px var(--ink); }
 .badge { position: absolute; right: -5px; top: -5px; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 99px; background: #14161c; color: #fff; z-index: 2; }
 .badge svg { width: 14px; height: 14px; }

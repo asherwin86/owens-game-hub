@@ -332,11 +332,13 @@ function openHelp() {
   openSheet('help', g.title, [el('p', {}, g.about), el('h3', {}, 'Controls'),
     el('table', { class: 'keys' }, el('tbody', {}, ...g.controls.map(([a, b]) => el('tr', {}, el('td', {}, a), el('td', {}, b))))), ...shots]);
 }
-const HOW = { chosen: 'You picked this', installed: 'Found in Windows\' installed apps', shortcut: 'Found through a shortcut', found: 'Found on your drives', remembered: 'Same place as last time' };
+const HOW = { chosen: 'You picked this', installed: 'Found in Windows\' installed apps', shortcut: 'Found through a shortcut', found: 'Found on your drives', remembered: 'Same place as last time', inside: 'Comes with the hub' };
 function openOptions() {
   const g = game();
   const rows = [line('Made by', 'Shows under the game and in the Owen and Jack filters', seg('Made by', g.by, [['owen', 'Owen'], ['jack', 'Jack'], ['both', 'Both']], (v) => hub.maker(g.id, v)))];
-  if (g.kind !== 'roblox') {
+  if (g.how === 'inside') {
+    rows.push(line('Comes with the hub', 'It\'s always here, and it updates when the hub does', small('Open folder', () => hub.openFolder(g.id))));
+  } else if (g.kind !== 'roblox') {
     rows.push(line(g.ready ? 'Where it is' : 'Not found yet', g.ready ? `${g.path}` : 'If it\'s on this computer, show the hub where', el('div', { class: 'seg' }, small('Change', () => locate(g.id)))));
     if (g.ready) rows.push(line('Game folder', HOW[g.how], small('Open folder', () => hub.openFolder(g.id))));
   } else {

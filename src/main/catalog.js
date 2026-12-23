@@ -4,6 +4,7 @@
 //   kind   'app' an .exe | 'python' run a script | 'web' a Unity web build | 'unreal' | 'roblox'
 //   find   how to spot it on this computer (see detect.js)
 //   get    where to download it when it's missing (GitHub, see installer.js)
+//   inside it comes with the hub, in assets/, so there's nothing to find or download
 //          tag: a fixed release to look in, instead of the repo's latest one
 //   needs  something else it can't run without, shown beside the Install button
 //   color  the colour the whole hub turns when it's picked; fx is what floats about
@@ -11,6 +12,14 @@
 const GH = 'asherwin86';
 
 module.exports = [
+  {
+    id: 'cleared-to-land', title: 'Cleared to Land', by: 'owen', kind: 'web', genre: 'Flying',
+    color: '#1B3F6B', accent: '#FFC51F', fx: 'clouds',
+    tagline: 'Talk to the tower, fly between five islands and land it yourself.',
+    about: 'Take off from Owen Bay, answer the tower on the radio, follow the gates through the sky and land on one of five islands. The hard parts have helpers you can switch on or off at any time: Auto ATC talks to the tower, Auto Turn steers, Auto Speed looks after the power, and Auto Land brings you down. Land to earn new planes, from the little Skipper to the Dart jet.',
+    controls: [['Nose down, up', 'W / S or left stick'], ['Turn', 'A / D or left stick'], ['Power up, down', 'R / F or RT / LT'], ['Helpers on, off', '1 to 4 or D-pad'], ['Answer the radio', 'J, K, L or X, Y, A'], ['Brakes', 'Space or B'], ['Wheels, flaps', 'G, X'], ['Change view, big map', 'C, M'], ['Fast forward', 'N'], ['Pause', 'Esc or Start'], ['Full screen', 'F11']],
+    inside: 'games/cleared-to-land/index.html',
+  },
   {
     id: 'traffic', title: 'Traffic', by: 'owen', kind: 'python', genre: 'Driving',
     color: '#FF8A3D', accent: '#2B2F3A', fx: 'dashes',

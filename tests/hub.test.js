@@ -8,7 +8,7 @@ const http = require('http');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const games = require('../src/main/catalog');
-const { detectAll, scan, pick, fits, parseUninstall } = require('../src/main/detect');
+const { insidePath, detectAll, scan, pick, fits, parseUninstall } = require('../src/main/detect');
 const { serve, launch, clash, findPython, cleanEnv } = require('../src/main/launcher');
 const { Store } = require('../src/main/store');
 const { install, lookup } = require('../src/main/installer');
@@ -29,7 +29,7 @@ test('every game has everything the hub needs', () => {
     for (const k of ['color', 'accent']) assert.match(g[k], /^#[0-9A-F]{6}$/i);
     assert.ok(['owen', 'jack'].includes(g.by));
     assert.ok(g.controls.length && g.controls.every((c) => c.length === 2));
-    assert.ok(g.kind === 'roblox' ? /^\d+$/.test(g.place) : g.find, g.id + ' needs a way to be found');
+    assert.ok(g.kind === 'roblox' ? /^\d+$/.test(g.place) : g.inside ? fs.existsSync(insidePath(g)) : g.find, g.id + ' needs a way to be found');
     for (const f of [`${g.id}.webm`, `${g.id}-s.webm`, `${g.id}.webp`]) assert.ok(fs.existsSync(path.join(__dirname, '../assets/previews', f)), f);
     if (g.find?.exe && g.get && !g.get.source) assert.ok(g.get.asset instanceof RegExp);
   }
@@ -63,6 +63,20 @@ test('uses a remembered place, and looks again when the game has moved', async (
   assert.notStrictEqual(b.result['bin-day']?.how, 'remembered');
   const c = await detectAll({ games: [G('bin-day')], settings: { ...settings, paths: { 'bin-day': f } }, cache: {}, readLink: () => ({}), deep: false });
   assert.strictEqual(c.result['bin-day'].how, 'chosen');
+});
+
+test('a game that comes with the hub is always ready, and runs from its own folder', async () => {
+  const g = G('cleared-to-land');
+  const r = await detectAll({ games: [g], settings: { paths: {}, folders: [] }, cache: {}, readLink: () => ({}), deep: false });
+  assert.deepStrictEqual(r.result[g.id], { path: insidePath(g), how: 'inside' });
+  const page = fs.readFileSync(insidePath(g), 'utf8');
+  for (const m of page.matchAll(/(?:src|href)="([\w./-]+)"/g)) assert.ok(fs.existsSync(path.join(path.dirname(insidePath(g)), m[1])), m[1]);
+  assert.match(page, /data-hub="wait"/, 'so the hub can tell when it has loaded');
+  assert.ok(fs.existsSync(path.join(path.dirname(insidePath(g)), 'LICENSES.txt')));
+  const s = await serve(path.dirname(insidePath(g)), 0);
+  const head = (p) => new Promise((ok) => http.get({ host: '127.0.0.1', port: s.address().port, path: p }, (q) => { q.resume(); q.on('end', () => ok([q.statusCode, q.headers['content-type']])); }));
+  assert.deepStrictEqual(await head('/models/skipper.glb'), [200, 'model/gltf-binary']);
+  s.close();
 });
 
 test('reads Windows\' installed apps list', () => {
@@ -167,7 +181,7 @@ test('games in the shared downloads release are looked up there', async (t) => {
   for (const id of ['traffic', 'cash-grab-getaway', 'island-kart-rush', 'space-city-racing']) got.push((await lookup(G(id))).name);
   assert.deepStrictEqual(got, names);
   assert.ok(asked.every((u) => u.endsWith('/owens-game-hub/releases/tags/game-downloads')));
-  assert.ok(games.every((g) => g.kind === 'roblox' || g.get), 'every PC game has a download');
+  assert.ok(games.every((g) => g.kind === 'roblox' || g.get || g.inside), 'every PC game has a download');
 });
 
 test('the updater downloads quietly, installs on close, and respects the switch', async () => {

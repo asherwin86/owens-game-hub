@@ -5,14 +5,18 @@
 --still renders one frame per game (quick look). Otherwise it renders FRAMES frames per game
 into <out>/<game>/0000.png ... which tools/encode_worlds.py turns into looping videos.
 Every motion below is a function of t in [0, 1) that ends where it started, so loops are seamless.
+Lit with Cycles (real light paths) on the graphics card: about a second a frame on an RTX 3070 Ti.
+--from A --to B renders only some of the frames, so two copies can share the work.
+--pick 10-40,95 renders just those frames.
 """
 import math
 import os
 import random
 import sys
 
+import bmesh
 import bpy
-from mathutils import Vector
+from mathutils import Quaternion, Vector
 
 ARGS = sys.argv[sys.argv.index("--") + 1:]
 
@@ -24,8 +28,8 @@ def arg(name, default=None):
 OUT = arg("--out")
 ONLY = [x for x in (arg("--only") or "").split(",") if x]
 STILL = "--still" in ARGS
-FRAMES = 72
-W, H = 800, 600
+FRAMES = 240         # 4 seconds at 60 a second
+W, H = 1600, 1200    # the hub shows these up to about 1150 wide, and twice that on a 4K screen
 TAU = math.tau
 CARS = "E:/traffic/assets/"
 HCARS = "E:/bigest highway/assets/models/"
@@ -40,8 +44,8 @@ def lin(c):
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
 
-def mat(hexcol, rough=0.55, metal=0.0, emit=0.0):
-    key = (hexcol, rough, metal, emit)
+def mat(hexcol, rough=0.5, metal=0.0, emit=0.0, coat=0.25):
+    key = (hexcol, rough, metal, emit, coat)
     if key in _mats:
         return _mats[key]
     rgb = [lin(int(hexcol[i:i + 2], 16) / 255) for i in (1, 3, 5)]
@@ -51,6 +55,8 @@ def mat(hexcol, rough=0.55, metal=0.0, emit=0.0):
     b.inputs["Base Color"].default_value = (*rgb, 1)
     b.inputs["Roughness"].default_value = rough
     b.inputs["Metallic"].default_value = metal
+    b.inputs["Coat Weight"].default_value = coat
+    b.inputs["Coat Roughness"].default_value = 0.12
     if emit:
         b.inputs["Emission Color"].default_value = (*rgb, 1)
         b.inputs["Emission Strength"].default_value = emit
@@ -63,7 +69,7 @@ def finish(o, m, bevel=0.0, smooth=False, parent=None):
     o.data.materials.append(m if not isinstance(m, str) else mat(m))
     if bevel:
         b = o.modifiers.new("b", "BEVEL")
-        b.width, b.segments, b.limit_method = bevel, 3, "ANGLE"
+        b.width, b.segments, b.limit_method = bevel, 5, "ANGLE"
         smooth = True
     if smooth:
         for p in o.data.polygons:
@@ -84,7 +90,7 @@ def box(size, loc, m, bevel=0.04, parent=None, rot=(0, 0, 0)):
     return finish(o, m, min(bevel, min(size) * 0.45), parent=parent)
 
 
-def cyl(r, h, loc, m, bevel=0.03, parent=None, rot=(0, 0, 0), v=40, r2=None):
+def cyl(r, h, loc, m, bevel=0.03, parent=None, rot=(0, 0, 0), v=64, r2=None):
     if r2 is None:
         bpy.ops.mesh.primitive_cylinder_add(radius=r, depth=h, location=loc, rotation=rot, vertices=v)
     else:
@@ -93,7 +99,7 @@ def cyl(r, h, loc, m, bevel=0.03, parent=None, rot=(0, 0, 0), v=40, r2=None):
 
 
 def ball(r, loc, m, parent=None, scale=(1, 1, 1)):
-    bpy.ops.mesh.primitive_uv_sphere_add(radius=r, location=loc, segments=36, ring_count=20)
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=r, location=loc, segments=56, ring_count=32)
     bpy.context.object.scale = scale
     return finish(bpy.context.object, m, smooth=True, parent=parent)
 
@@ -102,6 +108,16 @@ def ring(r, w, loc, m, parent=None, rot=(0, 0, 0)):
     bpy.ops.mesh.primitive_torus_add(major_radius=r, minor_radius=w, location=loc, rotation=rot,
                                      major_segments=72, minor_segments=16)
     return finish(bpy.context.object, m, smooth=True, parent=parent)
+
+
+def fades(o, r):
+    """Lets a ring get thinner until it's gone, so it never vanishes with a pop. Returns set(0..1)."""
+    o.shape_key_add(name="Basis")
+    k = o.shape_key_add(name="thin")
+    for i, v in enumerate(o.data.vertices):
+        d = math.hypot(v.co.x, v.co.y) or 1
+        k.data[i].co = (v.co.x / d * r, v.co.y / d * r, 0)
+    return lambda u: setattr(k, "value", min(0.985, ease((u - 0.5) / 0.5)))
 
 
 def empty(loc=(0, 0, 0), parent=None):
@@ -146,7 +162,32 @@ def flat_ring(r0, r1, z, m, squash=1.0, n=96):
     return finish(o, m)
 
 
-def model(path, length, paint=None):
+def soften(o, seen):
+    """The games' own models have knife-sharp edges. Round them off so they catch the light."""
+    if o.data not in seen:
+        seen.add(o.data)
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        size = max(o.dimensions) or 1
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=size * 1e-4)
+        bm.to_mesh(o.data)
+        bm.free()
+        for p in o.data.polygons:
+            p.use_smooth = True
+        for m in o.data.materials:
+            if m and m.use_nodes and m.node_tree.nodes.get("Principled BSDF"):
+                b = m.node_tree.nodes["Principled BSDF"]
+                b.inputs["Coat Weight"].default_value = 0.8
+                b.inputs["Coat Roughness"].default_value = 0.06
+    k = max(o.matrix_world.to_scale()) or 1
+    b = o.modifiers.new("b", "BEVEL")
+    b.width, b.segments, b.limit_method, b.angle_limit = max(o.dimensions) / k * 0.012, 3, "ANGLE", 0.45
+    b.use_clamp_overlap = True
+    w = o.modifiers.new("w", "WEIGHTED_NORMAL")
+    w.keep_sharp = True
+
+
+def model(path, length, paint=None, soft=True):
     """Import a .glb (its nose is +Y), stand it on z=0, centre it, make it `length` long, nose to +X."""
     before = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=path)
@@ -167,13 +208,16 @@ def model(path, length, paint=None):
     fix.scale = (k, k, k)
     fix.rotation_euler.z = (-math.pi / 2 if along_y else 0)
     off = empty((-mid.x, -mid.y, -lo.z), fix)
+    seen = set()
     for o in new:
+        if o.type == "MESH" and soft:
+            soften(o, seen)
         if o.parent is None or o.parent not in new:
             o.parent = off
         if paint and o.type == "MESH":
             for sl in o.material_slots:
                 if sl.material and sl.material.name.startswith("paint"):
-                    sl.material = mat(paint, 0.35)
+                    sl.material = mat(paint, 0.3, 0.1, coat=1.0)
     return root
 
 
@@ -181,12 +225,155 @@ def base(col, size=4.6, side=None, thick=0.4):
     box((size, size, thick), (0, 0, -thick / 2), col, 0.12)
     if side:
         box((size - 0.1, size - 0.1, thick * 0.9), (0, 0, -thick * 1.2), side, 0.12)
+        rnd = random.Random(9)
+        r_, g_, b_ = (int(side[i:i + 2], 16) for i in (1, 3, 5))
+        for i in range(34 if r_ > b_ + 25 else 0):  # stones showing in the earth on the two sides you can see
+            a, z, r = rnd.uniform(-size / 2 + 0.25, size / 2 - 0.25), rnd.uniform(-thick * 1.45, -thick * 1.15), rnd.uniform(0.03, 0.08)
+            p, k = ((a, -size / 2 + 0.05, z), (1, 0.25, 0.7)) if i % 2 else ((size / 2 - 0.05, a, z), (0.25, 1, 0.7))
+            ball(r, p, shade(side, rnd.uniform(-0.2, 0.35)), scale=k)
+
+
+def sway(e, amount=0.03, laps=1):
+    ph = (e.location.x * 1.7 + e.location.y * 2.3) % TAU
+
+    def go(t):
+        e.rotation_euler.x = amount * math.sin(TAU * laps * t + ph)
+        e.rotation_euler.y = amount * 1.3 * math.sin(TAU * laps * t + ph + 1.1)
+    ANIM.append(go)
+    return e
+
+
+def shade(hexcol, k):
+    """The same colour, lighter (k > 0) or darker (k < 0)."""
+    v = [int(hexcol[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02X%02X%02X" % tuple(int(c + ((255 - c) * k if k > 0 else c * k)) for c in v)
 
 
 def tree(loc, s=1.0, col="#3E9B4F"):
-    cyl(0.05 * s, 0.3 * s, (loc[0], loc[1], loc[2] + 0.15 * s), "#7A5230", 0.01)
-    cyl(0.28 * s, 0.5 * s, (loc[0], loc[1], loc[2] + 0.5 * s), col, 0.02, r2=0.02, v=10)
-    cyl(0.21 * s, 0.42 * s, (loc[0], loc[1], loc[2] + 0.78 * s), col, 0.02, r2=0.01, v=10)
+    """A fir tree on even spots, a round leafy tree on others."""
+    e = empty(loc)
+    e.scale = (s, s, s)
+    cyl(0.05, 0.36, (0, 0, 0.18), "#7A5230", 0.01, e, v=20, r2=0.038)
+    if int(abs(loc[0] * 10) + abs(loc[1] * 7)) % 3:
+        for i, (r, h, z) in enumerate(((0.33, 0.4, 0.42), (0.27, 0.37, 0.63), (0.2, 0.34, 0.83))):
+            cyl(r, h, (0, 0, z), shade(col, 0.07 * i), 0.045, e, v=40, r2=0.02)
+    else:
+        for i, (x, y, z, r) in enumerate(((0, 0, 0.62, 0.27), (0.17, 0.05, 0.52, 0.18), (-0.15, -0.09, 0.54, 0.19), (0.02, -0.15, 0.74, 0.18), (-0.05, 0.13, 0.8, 0.17))):
+            ball(r, (x, y, z), shade(col, 0.05 * i), e)
+    return sway(e)
+
+
+def bush(loc, s=1.0, col="#4CA653"):
+    e = empty(loc)
+    e.scale = (s, s, s)
+    for i, (x, y, r) in enumerate(((0, 0, 0.15), (0.14, 0.03, 0.11), (-0.13, 0.02, 0.12), (0.03, -0.1, 0.1))):
+        ball(r, (x, y, r * 0.75), shade(col, 0.06 * i), e)
+    return sway(e, 0.02)
+
+
+def cloud(loc, s=0.35, drift=0.15, laps=1, parent=None, col="#FFFFFF"):
+    c = empty(loc, parent)
+    m = mat(col, 0.95, coat=0.0)
+    for dx, dy, dz, r in ((-0.85, 0, -0.1, 0.62), (-0.2, 0.1, 0.18, 0.92), (0.55, -0.05, 0.05, 0.78), (1.15, 0, -0.14, 0.5), (0.1, -0.4, -0.12, 0.6)):
+        ball(s * r, (dx * s, dy * s, dz * s), m, c, (1, 0.9, 0.82))
+    x, z, ph = loc[0], loc[2], (loc[0] * 2 + loc[1]) % TAU
+
+    def go(t):
+        c.location.x = x + drift * math.sin(TAU * laps * t + ph)
+        c.location.z = z + drift * 0.25 * math.sin(TAU * laps * t + ph + 1.6)
+    ANIM.append(go)
+    return c
+
+
+def lamp(x, y, h=1.0, arm=(0.3, 0.0), col="#FFE3A3", em=7.0, z=0.0, post="#5B6170"):
+    a = math.atan2(arm[1], arm[0])
+    cyl(0.05, 0.06, (x, y, z + 0.03), post, 0.01, v=24)
+    cyl(0.024, h, (x, y, z + h / 2), post, 0, v=20)
+    box((math.hypot(*arm) + 0.03, 0.035, 0.03), (x + arm[0] / 2, y + arm[1] / 2, z + h), post, 0.008, rot=(0, 0, a))
+    box((0.18, 0.085, 0.03), (x + arm[0], y + arm[1], z + h - 0.018), mat(col, emit=em), 0.01, rot=(0, 0, a))
+
+
+def copies(protos, spots):
+    """Lots of small things that share their shape, so a field of grass costs almost nothing."""
+    for i, (x, y, z, r, s) in enumerate(spots):
+        for p in protos[i % len(protos)]:
+            o = p.copy()
+            bpy.context.scene.collection.objects.link(o)
+            o.location, o.rotation_euler, o.scale = (x, y, z), (0, 0, r), (s, s, s)
+    for ps in protos:
+        for p in ps:
+            p.hide_render = True
+
+
+def meadow(free, n=170, seed=1, half=2.2, z=0.0, green="#6DB65B", flowers=("#FFFFFF", "#FFD84A", "#FF8FB5")):
+    """Tufts of grass, flowers and pebbles wherever free(x, y) says there is room."""
+    rnd = random.Random(seed)
+    protos = []
+    for k in (-0.22, 0.12):
+        me = bpy.data.meshes.new("tuft")
+        v, f = [], []
+        for i in range(6):
+            a, h, l = TAU * i / 6 + rnd.random(), rnd.uniform(0.07, 0.12), rnd.uniform(0.02, 0.06)
+            c, d = math.cos(a), math.sin(a)
+            j = len(v)
+            v += [(c * 0.012 - d * 0.011, d * 0.012 + c * 0.011, 0), (c * 0.012 + d * 0.011, d * 0.012 - c * 0.011, 0), (c * l, d * l, h)]
+            f.append((j, j + 1, j + 2))
+        me.from_pydata(v, [], f)
+        o = bpy.data.objects.new("tuft", me)
+        bpy.context.scene.collection.objects.link(o)
+        protos.append([finish(o, mat(shade(green, k), 0.8, coat=0))])
+    for c in flowers:
+        protos.append([cyl(0.006, 0.09, (0, 0, 0), shade(green, -0.2), 0, v=6), ball(0.026, (0, 0, 0), c)])
+        for vtx in protos[-1][0].data.vertices:
+            vtx.co.z += 0.045
+        for vtx in protos[-1][1].data.vertices:
+            vtx.co.z = vtx.co.z * 0.6 + 0.095
+    protos.append([ball(0.035, (0, 0, 0), "#B9B6AE", scale=(1, 0.8, 0.6))])
+    order = [0, 1, 0, 1, 2, 0, 1, 0, 1, 3, 1, 0, 0, 1, 4, 1, 0, 5]
+    spots = []
+    while len(spots) < n:
+        x, y = rnd.uniform(-half, half), rnd.uniform(-half, half)
+        if free(x, y):
+            spots.append((x, y, z, rnd.uniform(0, TAU), rnd.uniform(0.7, 1.25)))
+    for k in range(len(protos)):
+        copies([protos[k]], [p for i, p in enumerate(spots) if order[i % len(order)] == k])
+
+
+def fence(x0, y0, x1, y1, m="#FFFDF5", step=0.15, h=0.26):
+    d = math.hypot(x1 - x0, y1 - y0)
+    a = math.atan2(y1 - y0, x1 - x0)
+    for i in range(int(d / step) + 1):
+        k = i * step / d
+        box((0.07, 0.025, h), (lerp(x0, x1, k), lerp(y0, y1, k), h / 2), m, 0.012, rot=(0, 0, a))
+    for z in (0.09, 0.19):
+        box((d, 0.018, 0.03), ((x0 + x1) / 2, (y0 + y1) / 2, z), m, 0.005, rot=(0, 0, a))
+
+
+def confetti(n, x0, x1, y0, y1, z0, z1, cols=("#FFD23F", "#FF5C7A", "#2EC8E8", "#8CFF6B", "#FFFFFF", "#C08CFF"), seed=3, laps=1):
+    rnd = random.Random(seed)
+    for i in range(n):
+        o = box((0.07, 0.045, 0.008), (0, 0, 0), cols[i % len(cols)], 0)
+        x, y, ph, sp = rnd.uniform(x0, x1), rnd.uniform(y0, y1), rnd.random(), rnd.choice((1, 2))
+
+        def go(t, o=o, x=x, y=y, ph=ph, sp=sp):
+            u = (t * laps + ph) % 1
+            o.location = (x + 0.12 * math.sin(TAU * (u * 2 + ph)), y + 0.1 * math.cos(TAU * (u * 2 + ph)), lerp(z1, z0, u))
+            o.rotation_euler = (TAU * sp * u, TAU * 2 * u, ph * 6)
+            k = max(0.001, min(1, u * 8, (1 - u) * 8))
+            o.scale = (k, k, k)
+        ANIM.append(go)
+
+
+def smoke(x, y, z, n=7, rise=1.1, r=0.12, col="#FFFFFF", lean=0.35, laps=1):
+    for i in range(n):
+        o = ball(r, (0, 0, 0), mat(col, 0.95, coat=0))
+
+        def go(t, o=o, i=i):
+            u = (t * laps + i / n) % 1
+            o.location = (x + lean * u * u + 0.05 * math.sin(TAU * (u + i * 0.3)), y, z + rise * u)
+            k = max(0.001, (0.45 + 1.1 * u) * min(1, u * 9) * min(1, (1 - u) * 2.6))
+            o.scale = (k, k, k)
+        ANIM.append(go)
 
 
 def house(loc, wall="#F2E3C6", roof="#B5483A", s=1.0, rot=0.0):
@@ -203,7 +390,18 @@ def house(loc, wall="#F2E3C6", roof="#B5483A", s=1.0, rot=0.0):
     o.location = (0, 0, 0.68)
     finish(o, roof, 0.03, parent=e)
     box((0.2, 0.04, 0.42), (-0.22, -0.455, 0.21), "#5B3A29", 0.01, e)
-    box((0.26, 0.04, 0.24), (0.22, -0.455, 0.42), mat("#FFE9A8", emit=0.6), 0.01, e)
+    box((0.32, 0.03, 0.3), (0.22, -0.45, 0.42), "#FFFFFF", 0.008, e)
+    box((0.26, 0.04, 0.24), (0.22, -0.455, 0.42), mat("#FFE9A8", emit=1.4), 0.01, e)
+    for dx, dz in ((0.03, 0.26), (0.28, 0.03)):
+        box((dx, 0.05, dz), (0.22, -0.458, 0.42), "#FFFFFF", 0.004, e)
+    box((0.32, 0.03, 0.09), (0.22, -0.48, 0.26), "#7A5230", 0.01, e)
+    for i in range(5):
+        ball(0.032, (0.1 + i * 0.06, -0.49, 0.32), ("#FF5C7A", "#FFD84A")[i % 2], e)
+    ball(0.016, (-0.15, -0.48, 0.22), "#FFD23F", e)
+    box((0.34, 0.16, 0.05), (-0.22, -0.52, 0.02), "#C9C3B6", 0.012, e)
+    box((0.03, 0.26, 0.24), (0.55, 0.0, 0.42), mat("#FFE9A8", emit=1.4), 0.01, e)
+    box((0.16, 0.16, 0.42), (0.34, 0.14, 1.06), shade(roof, -0.25), 0.015, e)
+    box((0.2, 0.2, 0.05), (0.34, 0.14, 1.28), shade(roof, 0.25), 0.012, e)
     return e
 
 
@@ -218,6 +416,11 @@ def tower(x, y, w, h, col, glow="#FFE9A8", z=0.0, em=0.7, parent=None):
             g = mat(glow, emit=em)
             box((w * 0.18, 0.02, 0.13), (x + k * w * 0.28, y - w / 2 - 0.005, zz), g, 0, parent)
             box((0.02, w * 0.18, 0.13), (x + w / 2 + 0.005, y + k * w * 0.28, zz), g, 0, parent)
+    if parent is None and w > 0.5:
+        box((w + 0.05, w + 0.05, 0.05), (x, y, z + 0.06), shade(col, -0.3), 0.01)
+        box((w * 0.3, w * 0.24, 0.12), (x - w * 0.18, y + w * 0.12, z + h + 0.15), "#C9CED8", 0.015)
+        cyl(w * 0.1, 0.16, (x + w * 0.24, y + w * 0.1, z + h + 0.17), "#9BA3B3", 0.012, v=32)
+        cyl(0.008, 0.4, (x + w * 0.3, y - w * 0.25, z + h + 0.28), "#5B6170", 0, v=10)
 
 
 def runner(col, skin="#F2C9A0", s=1.0, hat=None, stripes=None):
@@ -240,7 +443,8 @@ def runner(col, skin="#F2C9A0", s=1.0, hat=None, stripes=None):
         for z, l, c, w, sgn in ((0.3, 0.28, "#2E3350", 0.05, sy), (0.57, 0.26, col, 0.04, -sy)):
             y = sy * (0.07 if z < 0.4 else 0.17)
             p = empty((0, y, z), b)
-            cyl(w, l, (0, 0, -l / 2), c, 0.03, p, v=16)
+            cyl(w, l, (0, 0, -l / 2), c, 0.03, p, v=28)
+            ball(w * (1.25 if z < 0.4 else 1.05), (0.03 if z < 0.4 else 0, 0, -l), "#F7F7F7" if z < 0.4 else skin, p, (1.4, 1, 0.8) if z < 0.4 else (1, 1, 1))
             limbs.append((p, sgn))
 
     def swing(ph):
@@ -260,7 +464,12 @@ def kart(col, s=1.0, helmet="#F5F5F5"):
     box((0.05, 0.05, 0.16), (-0.3, 0, 0.22), "#22242C", 0.01, e)
     for x in (-0.21, 0.23):
         for y in (-0.21, 0.21):
-            cyl(0.1, 0.1, (x, y, 0.1), "#22242C", 0.02, e, (math.pi / 2, 0, 0), 24)
+            cyl(0.1, 0.1, (x, y, 0.1), "#22242C", 0.025, e, (math.pi / 2, 0, 0), 48)
+            cyl(0.055, 0.106, (x, y, 0.1), mat("#D5DAE3", 0.25, 0.7), 0.008, e, (math.pi / 2, 0, 0), 32)
+    box((0.15, 0.2, 0.12), (-0.25, 0, 0.2), mat("#8A92A3", 0.3, 0.7), 0.02, e)
+    for y in (-0.06, 0.06):
+        cyl(0.022, 0.16, (-0.36, y, 0.2), mat("#C9CED8", 0.25, 0.8), 0, e, (0, math.pi / 2, 0), 20)
+    ring(0.055, 0.012, (0.1, 0, 0.3), "#16181F", e, (0, -0.9, 0))
     cyl(0.1, 0.2, (-0.06, 0, 0.28), "#2E3350", 0.04, e)
     ball(0.12, (-0.05, 0, 0.45), helmet, e)
     box((0.03, 0.16, 0.06), (0.055, 0, 0.46), "#1B1B22", 0.01, e)
@@ -349,6 +558,37 @@ def traffic():
         fly.location = (math.sin(TAU * t) * 0.5, -0.3, 1.75 + math.sin(TAU * 2 * t) * 0.1)
         fly.rotation_euler = (math.sin(TAU * t) * 0.12, math.cos(TAU * t) * -0.08, 0)
     ANIM.append(go)
+    for y in (-1.6, 0.9):  # crash barriers
+        box((4.5, 0.03, 0.07), (0, y, 0.17), mat("#D5DAE3", 0.3, 0.6), 0.012)
+        for i in range(12):
+            box((0.03, 0.04, 0.16), (-2.1 + i * 0.382, y, 0.08), "#8A92A3", 0.005)
+    for x in (-1.55, 1.05):
+        lamp(x, 1.02, 1.25, (0, -0.42))
+    g = "#1E8A54"
+    for y in (-1.72, 1.12):
+        cyl(0.045, 1.55, (1.75, y, 0.78), "#8A92A3", 0, v=20)
+    box((0.07, 2.9, 0.07), (1.75, -0.3, 1.5), "#8A92A3", 0.01)
+    for y, a in ((-0.98, "EXIT 14"), (0.28, "AIRPORT")):
+        box((0.05, 1.12, 0.44), (1.69, y, 1.42), g, 0.03)
+        box((0.02, 1.04, 0.36), (1.668, y, 1.42), "#FFFFFF", 0.02)
+        box((0.024, 1.0, 0.32), (1.665, y, 1.42), g, 0.02)
+        words(a, 0.2, (1.79, y, 1.42), "#FFFFFF", 0.004, rot=(math.pi / 2, 0, math.pi / 2))
+        box((0.012, 1.08, 0.4), (1.721, y, 1.42), g, 0.02)
+    flames = []
+    for sy in (-0.3, 0.3):
+        o = cyl(0.07, 0.42, (0, 0, 0), mat("#6FE3FF", emit=2.6), 0, fly, (0, -math.pi / 2, 0), 32, r2=0.0)
+        flames.append((o, sy))
+
+    def soar(t):
+        a = TAU * t
+        fly.location = (math.sin(a) * 0.75, -0.35 + 0.35 * math.sin(2 * a), 1.95 + 0.22 * math.sin(a + 0.8))
+        fly.rotation_euler = (0.3 * math.cos(2 * a), -0.12 * math.cos(a + 0.8), 0.16 * math.cos(2 * a))
+        for i, (o, sy) in enumerate(flames):
+            k = 1 + 0.3 * math.sin(TAU * 13 * t + i * 2)
+            o.location, o.scale = (-0.78 - 0.21 * k, sy, 0.2), (1, 1, k)
+    ANIM.append(soar)
+    cloud((-1.7, 1.9, 2.5), 0.3), cloud((1.5, 2.0, 2.9), 0.24, 0.22)
+    meadow(lambda x, y: y > 1.1 or y < -1.75, 190, green="#6DB65B")
 
 
 def highway():
@@ -380,6 +620,29 @@ def highway():
             c.location = (math.sin(a) * 1.865, y, 0.35 + math.cos(a) * 1.865)
             c.rotation_euler = (0, a, 0)
         ANIM.append(go)
+    rnd = random.Random(12)
+    for i in range(5):  # little woods on the hills. The same in every sixth of the planet, because a loop is a sixth of a turn
+        side, a0 = (1, -1)[i % 2], rnd.uniform(0, TAU / 6)
+        y, r, col = side * rnd.uniform(0.98, 1.3), 1.62, shade("#3E9B4F", rnd.uniform(-0.1, 0.2))
+        rr = math.sqrt(max(0.1, r * r - y * y)) + 0.16
+        for k in range(6):
+            a = a0 + TAU * k / 6
+            e = empty((math.cos(a) * rr, y, math.sin(a) * rr), g)
+            e.rotation_euler = (0, math.pi / 2 - a, 0)
+            cyl(0.12, 0.32, (0, 0, 0.16), col, 0.012, e, v=20, r2=0.0)
+    for i in range(6):
+        cl = empty((0, 0, 0.35))
+        cloud((0, (1.5, -1.45)[i % 2], 2.2), 0.17, 0.0, parent=cl)
+        ANIM.append(lambda t, cl=cl, i=i: setattr(cl.rotation_euler, "y", TAU * (i / 6 - t / 3)))
+    moon = ball(0.3, (0, 0, 0), mat("#E9E6DC", 0.9, coat=0))
+    for v_ in ((0.5, -0.7, 0.5), (-0.4, -0.8, 0.1), (0.1, -0.85, -0.45), (0.8, -0.4, 0)):
+        ball(0.09, Vector(v_).normalized() * 0.235, mat("#C9C5B8", 0.9, coat=0), moon)
+
+    def orbit(t):
+        a = TAU * t
+        moon.location = (math.cos(a) * 2.75, 0.4 + math.sin(a) * 2.2, 1.75 + 0.6 * math.cos(a + 0.5))
+        moon.rotation_euler.z = a * 1
+    ANIM.append(orbit)
 
 
 def cashgrab():
@@ -405,10 +668,11 @@ def cashgrab():
         k = seg(t, 0.02, 0.48) - seg(t, 0.52, 0.98)
         x, y = lerp(-0.55, 0.15, ease(max(0, k * 2 - 1))), lerp(0.0, -1.05, min(1, k * 1.3))
         r.location = (x, y, 0.03)
-        back = 0.5 < t
-        r.rotation_euler.z = -math.pi / 2 + (0.5 if k > 0.6 else 0) + (math.pi if back else 0)
-        bag.scale = (0.001,) * 3 if back else (1, 1, 1.1)
-        sw(TAU * 5 * t)
+        about = seg(t, 0.465, 0.535) + seg(t, 0.955, 1.0)  # turn round at each end
+        r.rotation_euler.z = -math.pi / 2 + 0.5 * seg(k, 0.5, 0.7) + math.pi * about
+        b_ = max(0.001, 1 - seg(t, 0.45, 0.5) + seg(t, 0.96, 1.0))  # into the truck, and a new one from the house
+        bag.scale = (b_, b_, 1.1 * b_)
+        sw(TAU * 7 * t)
     ANIM.append(go)
     rnd = random.Random(2)
     for i in range(12):
@@ -423,6 +687,33 @@ def cashgrab():
             k = max(0.001, min(1, u * 6, (1 - u) * 5))
             n.scale = (k, k, k)
         ANIM.append(fly)
+    fence(-2.1, -0.75, -0.85, -0.75), fence(-0.25, -0.75, 2.1, -0.75)
+    for x, y, k in ((-1.05, 0.2, 1.1), (0.75, 0.25, 1.3), (1.15, 0.35, 1.0), (-1.75, -0.45, 1.0)):
+        bush((x, y, 0), k)
+    lamp(-1.75, -0.95, 1.35, (0, -0.35), em=12)
+    red, blue = [box((0.12, 0.16, 0.09), (0, 0, 0), mat(c, emit=3.5), 0.02) for c in ("#FF2B3D", "#2B6BFF")]
+    pc = empty()  # here come the police
+    box((1.0, 0.46, 0.2), (0, 0, 0.24), mat("#F7F8FA", 0.3, coat=1), 0.07, pc)
+    box((0.52, 0.42, 0.2), (-0.05, 0, 0.42), "#1D2028", 0.07, pc)
+    box((0.42, 0.47, 0.17), (0.02, 0, 0.245), "#1D2028", 0.02, pc)
+    for x in (-0.3, 0.32):
+        for y in (-0.22, 0.22):
+            cyl(0.11, 0.09, (x, y, 0.12), "#16181F", 0.025, pc, (math.pi / 2, 0, 0))
+            cyl(0.055, 0.1, (x, y, 0.12), mat("#D5DAE3", 0.25, 0.7), 0.01, pc, (math.pi / 2, 0, 0))
+    for y in (-0.14, 0.14):
+        box((0.03, 0.09, 0.06), (0.5, y, 0.27), mat("#FFF6D8", emit=8), 0.01, pc)
+    for o, y in ((red, -0.09), (blue, 0.09)):
+        o.parent, o.location = pc, (-0.05, y, 0.55)
+
+    def chase(t):
+        k = seg(t, 0.55, 0.8) - seg(t, 0.86, 1.0)
+        pc.location = (lerp(-2.75, -0.95, k), -1.85, 0.045)
+        q = max(0.001, min(1, k * 6))
+        pc.scale = (q, q, q)
+        on = int(t * 32) % 2
+        red.scale, blue.scale = ((1, 1, 1), (0.5, 0.5, 0.3))[::1 if on else -1]
+    ANIM.append(chase)
+    meadow(lambda x, y: y > -0.7 and not (-0.85 < x < -0.2 and y < 0.2) and not (abs(x) < 1.1 and 0.05 < y < 1.75), 170, green="#3F8F57")
 
 
 def drone():
@@ -469,6 +760,34 @@ def drone():
         for p, s in rot:
             p.rotation_euler.z = s * TAU * 7.5 * t * 2
     ANIM.append(go)
+    for y in (-1.27, -1.83):
+        box((4.5, 0.07, 0.07), (0, y, 0.03), "#D8CDB8", 0.015)
+    for i in range(2):  # river boats
+        b_ = empty()
+        box((0.62, 0.2, 0.1), (0, 0, 0.06), "#FFFFFF", 0.04, b_)
+        box((0.36, 0.15, 0.08), (-0.05, 0, 0.14), ("#FF5A36", "#1C4796")[i], 0.02, b_)
+        box((0.3, 0.155, 0.04), (-0.05, 0, 0.14), "#27303F", 0.005, b_)
+
+        def sail(t, b_=b_, i=i):
+            u = (t + i / 2) % 1
+            k = max(0.001, min(1, u * 9, (1 - u) * 9))
+            b_.location = (lerp(-2.05, 2.05, u) * (1, -1)[i], (-1.42, -1.68)[i], 0.03 + 0.008 * math.sin(TAU * 4 * t + i))
+            b_.rotation_euler.z, b_.scale = (0, math.pi)[i], (k, k, k)
+        ANIM.append(sail)
+    box((0.4, 0.78, 0.05), (0.75, -1.55, 0.27), "#E3D3B4", 0.015)
+    for y in (-1.3, -1.8):
+        box((0.36, 0.09, 0.26), (0.75, y, 0.13), "#D8C49E", 0.015)
+    for x in (0.57, 0.93):
+        box((0.03, 0.78, 0.07), (x, -1.55, 0.33), "#CDB88F", 0.01)
+    for x in (-1.75, -0.75, 1.75):
+        lamp(x, -1.14, 0.55, (0, -0.1))
+    for x, y in ((-0.95, -0.35), (0.95, -0.35), (-1.0, 1.05), (1.05, 1.1)):
+        bush((x, y, 0), 0.9, "#4C9C50")
+    box((0.4, 1.3, 0.012), (0, -0.55, 0.004), "#E8DCC0", 0)
+    cloud((-1.5, 1.6, 2.3), 0.27), cloud((1.75, 1.2, 1.9), 0.22, 0.2)
+    light = ball(0.03, (-0.2, 0, 0.08), mat("#FF2B3D", emit=20), d)
+    ANIM.append(lambda t: setattr(light, "scale", (1,) * 3 if int(t * 8) % 2 else (0.4,) * 3))
+    meadow(lambda x, y: y > -1.05 and abs(x) > 0.25 and not (abs(x) < 0.7 and -0.3 < y < 1) and not (abs(x) > 1.35 and y > 0.1), 170, 3, green="#8CC26B")
 
 
 def binday():
@@ -524,6 +843,31 @@ def binday():
                 o.scale = (0.001,) * 3
         tr.location.z = 0.05 + 0.012 * math.sin(TAU * 12 * t)
     ANIM.append(go)
+    fence(-2.15, 0.52, -1.7, 0.52), fence(-1.05, 0.52, 0.05, 0.52), fence(0.9, 0.52, 2.15, 0.52)
+    for x, y, k in ((-0.45, 0.8, 1.2), (1.25, 0.85, 1.1), (-2.0, 0.85, 0.9)):
+        bush((x, y, 0), k)
+    lamp(-0.45, 0.3, 1.2, (0, -0.35))
+    smoke(-0.96, 1.5, 1.55, 6, 0.8, 0.09)
+    beacon = cyl(0.06, 0.09, (0.98, 0, 1.1), mat("#FF9A1F", emit=4), 0.02, tr)
+    ANIM.append(lambda t: setattr(beacon, "scale", (1, 1, 1) if int(t * 12) % 2 else (0.6, 0.6, 0.5)))
+    for y in (-0.3, 0.3):
+        box((0.03, 0.14, 0.1), (1.3, y, 0.42), mat("#FFF6D8", emit=6), 0.01, tr)
+    ring(0.0951, 0.012, (0, -0.44, 0.72), "#FFFFFF", tr, (math.pi / 2, 0, 0)).location.x = 0.42
+    birds = []
+    for i in range(3):
+        e = empty()
+        ball(0.05, (0, 0, 0), "#FFFFFF", e, (1.6, 0.8, 0.8))
+        birds.append((e, [box((0.07, 0.2, 0.012), (0, sy * 0.1, 0), "#FFFFFF", 0.004, empty((0, 0, 0.02), e)) for sy in (-1, 1)]))
+
+    def flap(t):
+        for i, (e, ws) in enumerate(birds):
+            a = TAU * t + i * 0.45
+            e.location = (0.1 + math.cos(a) * 1.7, 0.6 + math.sin(a) * 1.0, 2.35 + 0.15 * math.sin(2 * a + i))
+            e.rotation_euler = (0, 0, a + math.pi / 2)
+            for w_, sy in zip(ws, (-1, 1)):
+                w_.parent.rotation_euler.x = sy * 0.7 * math.sin(TAU * 12 * t + i)
+    ANIM.append(flap)
+    meadow(lambda x, y: (y > 0.55 and not (abs(x + 1.35) < 0.7 and y > 0.75) and not (abs(x - 0.45) < 0.7 and y > 0.8)) or y < -1.95, 150, 4, green="#79B85E")
 
 
 def tag():
@@ -548,11 +892,39 @@ def tag():
             x, y = math.cos(a) * r, math.sin(a) * r
             e.location = (x, y, 0.03)
             e.rotation_euler.z = a - math.pi / 2
-            sw(TAU * 5 * t + i)
+            sw(TAU * 7 * t + i)
             if i == 3:
                 mark.location = (x, y, 1.27 + 0.07 * math.sin(TAU * 3 * t))
                 mark.rotation_euler.z = TAU * t
     ANIM.append(go)
+    neon = [mat(c, emit=1.7) for c in ("#2EE8D8", "#FF4FA8", "#FFD23F", "#8C6BFF")]
+    for i, (x, y, w, h) in enumerate(((-1.4, 1.4, 1.15, 2.2), (1.4, 1.4, 1.15, 1.6), (-1.4, -1.4, 1.0, 0.5), (1.45, -1.45, 0.95, 0.62))):
+        for a, b in (((w + 0.1, 0.03, 0.03), (0, -1)), ((0.03, w + 0.1, 0.03), (1, 0))):
+            box(a, (x + b[0] * (w / 2 + 0.05), y + b[1] * (w / 2 + 0.05), h + 0.02), neon[i], 0)
+    for x, y, arm in ((-0.6, 2.05, (0.3, 0)), (0.62, -2.05, (-0.3, 0)), (2.05, 0.62, (0, -0.3)), (-2.05, -0.6, (0, 0.3))):
+        lamp(x, y, 0.95, arm, "#FFD9A3", 12, post="#5A4A80")
+    words("TAG", 0.5, (1.4, 0.75, 1.95), neon[1], 0.05)
+    gems = [cyl(0.11, 0.13, (0, 0, 0), neon[i % 4], 0, v=6, r2=0.0) for i in range(4)]
+    for g_ in gems:
+        cyl(0.11, 0.13, (0, 0, -0.13), g_.data.materials[0], 0, g_, (math.pi, 0, 0), 6, r2=0.0)
+
+    def spin(t):
+        for i, g_ in enumerate(gems):
+            a = TAU * (i / 4) + 0.785
+            g_.location = (math.cos(a) * 1.75 * (1 if i % 2 else 0.0) + (0 if i % 2 else (1.75, 0, -1.75, 0)[i]), math.sin(a) * 0.0 + ((0, 1.75, 0, -1.75)[i]), 0.42 + 0.07 * math.sin(TAU * (2 * t + i / 4)))
+            if i % 2:
+                g_.location.x = 0
+            g_.rotation_euler.z = TAU * t
+    ANIM.append(spin)
+    beam = ring(0.3, 0.025, (0, 0, 0), mat("#FF3B3B", emit=2.2))
+    beam_out = fades(beam, 0.3)
+
+    def follow(t):
+        u = (t * 6) % 1
+        beam.location = (mark.location.x, mark.location.y, 0.05)
+        beam.scale = (0.6 + 0.9 * u, 0.6 + 0.9 * u, max(0.05, 1 - u))
+        beam_out(u)
+    ANIM.append(follow)
 
 
 def skyhop():
@@ -598,6 +970,52 @@ def skyhop():
         hero.scale = (1 + sq * 0.6, 1 + sq * 0.6, 1 - sq)
         flag.rotation_euler.z = 0.25 * math.sin(TAU * 2 * t)
     ANIM.append(go)
+    rnd = random.Random(21)
+    for i, (p, z) in enumerate(pads):  # each island gets its own look
+        for k in range(3):
+            a = rnd.uniform(0, TAU)
+            ball(rnd.uniform(0.07, 0.13), (math.cos(a) * 0.3, math.sin(a) * 0.3, -0.22 - 0.1 * k), "#A9784F", p, (1, 1, 1.4))
+        ring(0.5, 0.045, (0, 0, 0.03), shade(cols[i], 0.35), p)
+        for k in range(5):
+            a = TAU * k / 5 + i
+            ball(0.035, (math.cos(a) * 0.4, math.sin(a) * 0.4, 0.13), ("#FFFFFF", "#FFE14D", "#FF7FA8")[k % 3], p, (1, 1, 0.7))
+        a = TAU * i / 6
+        e = empty((math.cos(a) * 0.34, math.sin(a) * 0.34, 0.1), p)
+        if i % 2:
+            cyl(0.03, 0.2, (0, 0, 0.1), "#9B6B43", 0, e, v=16)
+            ball(0.15, (0, 0, 0.29), shade(cols[(i + 2) % 6], -0.08), e)
+        else:
+            cyl(0.04, 0.1, (0, 0, 0.05), "#FFF6E3", 0.01, e, v=20)
+            ball(0.1, (0, 0, 0.12), "#FF5C7A", e, (1, 1, 0.7))
+            for b_ in range(4):
+                ball(0.022, (math.cos(b_ * 1.6) * 0.07, math.sin(b_ * 1.6) * 0.07, 0.155), "#FFFFFF", e)
+    ring(0.55, 0.04, (0, 0, 0.87), "#FFD23F")
+    for i in range(3):
+        z = 0.5 - i * 0.2
+        ball(0.13, (0.1 * (-1) ** i, 0.05, z - 0.2), "#B98255", scale=(1, 1, 1.5))
+    racers = []
+    for col, lag in (("#2EC8E8", 2.0), ("#FFC94D", 4.0)):  # two others chasing round
+        e = empty()
+        ball(0.22, (0, 0, 0.22), col, e, (1, 1, 1.08))
+        for sy in (-1, 1):
+            ball(0.046, (0.19, 0.075 * sy, 0.28), "#FFFFFF", e)
+            ball(0.025, (0.226, 0.075 * sy, 0.28), "#1B1B22", e)
+            ball(0.075, (0.04, 0.11 * sy, 0.03), shade(col, -0.25), e, (1.4, 1, 0.7))
+        racers.append((e, lag))
+
+    def hop(t):
+        for e, lag in racers:
+            s_ = (t * 6 + lag) % 6
+            i, u = int(s_), s_ - int(s_)
+            a, b = pads[i][0], pads[(i + 1) % 6][0]
+            k = ease(max(0, (u - 0.18) / 0.82))
+            e.location = (lerp(a.location.x, b.location.x, k), lerp(a.location.y, b.location.y, k), lerp(a.location.z, b.location.z, k) + 0.1 + 0.95 * math.sin(math.pi * k))
+            e.rotation_euler.z = math.atan2(b.location.y - a.location.y, b.location.x - a.location.x)
+            sq = 0.24 * math.sin(math.pi * min(1, u / 0.18)) if u < 0.18 else -0.12 * math.sin(math.pi * k)
+            e.scale = (1 + sq * 0.6, 1 + sq * 0.6, 1 - sq)
+    ANIM.append(hop)
+    cloud((-2.35, -0.9, -0.75), 0.36, 0.2), cloud((0.2, 2.2, 0.2), 0.42, 0.12), cloud((-0.9, -1.9, -0.9), 0.25, 0.25), cloud((0.9, 1.7, 2.75), 0.24, 0.2)
+    confetti(34, -1.7, 1.7, -1.4, 1.4, 0.1, 2.9)
 
 
 def island():
@@ -637,6 +1055,41 @@ def island():
             k = max(0.001, (1 - u) * 1.5 * min(1, u * 8))
             o.scale = (k, k, k)
     ANIM.append(go)
+    for i in range(3):  # ripples running out to sea
+        r_ = ring(1, 0.008, (0, 0, -0.2), "#BFEBFF")
+
+        def rip(t, r_=r_, i=i, out=fades(r_, 1)):
+            u = (t + i / 3) % 1
+            k = lerp(2.2, 2.48, u)
+            r_.scale = (k, k, 1)
+            out(1 - 0.5 * math.sin(math.pi * u) ** 0.7)
+        ANIM.append(rip)
+    boat = empty()
+    box((0.34, 0.14, 0.08), (0, 0, 0.03), "#FFFFFF", 0.03, boat)
+    cyl(0.01, 0.42, (0, 0, 0.26), "#9B6B43", 0, boat, v=10)
+    sail = cyl(0.2, 0.36, (0.0, 0, 0.3), "#FF5C7A", 0, boat, v=3, r2=0.0)
+    sail.scale = (0.75, 0.06, 1)
+
+    def cruise(t):
+        a = -TAU * t + 0.6
+        boat.location = (math.cos(a) * 2.36, math.sin(a) * 2.36, -0.18 + 0.012 * math.sin(TAU * 5 * t))
+        boat.rotation_euler = (0.06 * math.sin(TAU * 3 * t), 0, a - math.pi / 2)
+    ANIM.append(cruise)
+    for a, c in ((0.85, "#FF5C7A"), (2.1, "#FFD23F"), (3.6, "#2EC8E8"), (5.05, "#8CFF6B")):
+        x, y = math.cos(a) * 2.07, math.sin(a) * 2.07
+        cyl(0.012, 0.3, (x, y, 0.12), "#FFFFFF", 0, v=10)
+        cyl(0.17, 0.09, (x, y, 0.29), c, 0.008, v=16, r2=0.01)
+    boxes = [box((0.16, 0.16, 0.16), (0, 0, 0), mat(("#FFD23F", "#FF7FD0", "#4FDCFF")[i], 0.15, emit=1.2), 0.03) for i in range(3)]
+    for b_ in boxes:
+        words("?", 0.14, (0, -0.083, 0), "#FFFFFF", 0.004, b_)
+
+    def bob(t):
+        for i, b_ in enumerate(boxes):
+            a = TAU * i / 3 + 0.35
+            b_.location = (math.cos(a) * 1.45, math.sin(a) * 1.45, 0.55 + 0.05 * math.sin(TAU * (2 * t + i / 3)))
+            b_.rotation_euler = (0, 0, TAU * t + i)
+    ANIM.append(bob)
+    cloud((-1.7, 1.5, 2.0), 0.25), cloud((1.6, 1.7, 1.75), 0.28, 0.2)
 
 
 def circuit():
@@ -675,6 +1128,33 @@ def circuit():
         for o, z, ph in fans:
             o.location.z = z + 0.07 * abs(math.sin(TAU * (2 * t + ph)))
     ANIM.append(go)
+    for x, y, k in ((-2.05, 0.9, 0.9), (2.08, 0.75, 1.0), (-1.2, 1.95, 0.8), (1.15, 2.0, 0.95), (0.1, 2.05, 0.75), (-2.05, -1.1, 0.8), (2.05, -1.0, 0.75)):
+        tree((x, y, 0), k)
+    for x, y, arm in ((-1.75, 1.6, (0.25, -0.25)), (1.75, 1.6, (-0.25, -0.25)), (-1.72, -1.6, (0.25, 0.25))):
+        lamp(x, y, 1.3, arm, "#FFFFFF", 9)
+    box((1.25, 0.05, 0.05), (0, 0.27, 0.98), "#E63232", 0.01)
+    for x in (-0.6, 0.6):
+        cyl(0.02, 0.55, (x, 0.27, 0.7), "#D9DDE5", 0, v=12)
+    box((1.3, 0.55, 0.03), (0, 0.05, 1.0), "#E63232", 0.01)
+    flags = [box((0.2, 0.012, 0.13), (0, 0, 0), c, 0.004, empty((x, 0.27, 1.17))) for x, c in ((-0.5, "#FFD23F"), (0.0, "#FFFFFF"), (0.5, "#2B7BFF"))]
+    for f_ in flags:
+        cyl(0.01, 0.3, (0, 0, -0.03), "#D9DDE5", 0, f_.parent, v=8)
+        f_.location = (0.1, 0, 0.05)
+    ANIM.append(lambda t: [setattr(f_.parent.rotation_euler, "z", 0.4 * math.sin(TAU * (2 * t + i / 3))) for i, f_ in enumerate(flags)] and None)
+    dust = [ball(0.05, (0, 0, 0), mat("#E9E2D2", 0.95, coat=0)) for _ in range(15)]
+
+    def kick(t):  # a puff behind each kart
+        for j, o in enumerate(dust):
+            i, u = j % n, ((t * 10) + j / 15 * 3) % 1
+            a = TAU * (t + i / n) - 0.24 - 0.3 * u
+            d = karts[i][1]
+            o.location = (math.cos(a) * (1.59 + d), math.sin(a) * (1.14 + d), 0.08 + 0.12 * u)
+            k = max(0.001, (0.5 + u) * (1 - u) * 1.2)
+            o.scale = (k, k, k)
+    ANIM.append(kick)
+    cloud((-1.6, 1.7, 2.1), 0.26), cloud((1.7, 1.3, 2.3), 0.22, 0.2)
+    confetti(16, -0.5, 0.5, -1.6, -0.7, 0.3, 1.9)
+    meadow(lambda x, y: (x / 2.08) ** 2 + (y / 1.66) ** 2 > 1 or ((x / 1.05) ** 2 + (y / 0.6) ** 2 < 1 and abs(x) > 0.65), 170, 5, green="#58A34B")
 
 
 def money():
@@ -708,11 +1188,35 @@ def money():
     box((4.6, 0.72, 0.04), (0, -1.68, 0.01), "#3C4049", 0.0)
     dashes(-1.68, 0.035)
     drive_lane([model(CARS + "van.glb", 0.95), model(CARS + "sports_car.glb", 0.85)], -1.68, 0.04)
+    lamp(-0.2, -1.25, 0.95, (0, -0.3)), lamp(2.05, -1.25, 0.95, (0, -0.3))
+    tree((-2.0, 0.65, 0), 0.75), tree((1.95, 1.75, 0), 0.8), tree((0.05, 1.9, 0), 0.8)
+    for x, y in ((-0.05, 0.35), (1.75, 0.45), (-1.35, 0.75)):
+        bush((x, y, 0), 0.9)
+    heli = empty()  # the boss arrives
+    ball(0.17, (0, 0, 0), mat("#E3262E", 0.3, coat=1), heli, (1.45, 1, 1))
+    ball(0.135, (0.11, 0, 0.02), mat("#16202E", 0.1, coat=1), heli, (1.2, 1, 0.95))
+    box((0.42, 0.045, 0.05), (-0.36, 0, 0.05), "#E3262E", 0.015, heli)
+    box((0.09, 0.02, 0.16), (-0.55, 0, 0.1), "#E3262E", 0.008, heli)
+    cyl(0.015, 0.1, (0, 0, 0.2), "#5B6170", 0, heli, v=12)
+    for y in (-0.12, 0.12):
+        box((0.4, 0.02, 0.02), (0, y, -0.2), "#5B6170", 0.005, heli)
+    rotor = empty((0, 0, 0.26), heli)
+    for a in (0, math.pi / 2):
+        box((1.0, 0.05, 0.01), (0, 0, 0), "#2B2F3A", 0, rotor, (0, 0, a))
+
+    def hover(t):
+        a = TAU * t
+        heli.location = (-0.85 + 0.55 * math.sin(a), 0.75 + 0.35 * math.cos(a), 2.35 + 0.1 * math.sin(2 * a))
+        heli.rotation_euler = (0.1 * math.sin(a), 0.1 * math.cos(a), 0.25 * math.cos(a))
+        rotor.rotation_euler.z = TAU * 21 * t / 2
+    ANIM.append(hover)
+    cloud((1.95, 1.0, 2.9), 0.22, 0.15), cloud((-1.9, 1.7, 1.85), 0.25)
+    meadow(lambda x, y: y < -1.05 and y > -1.28 or (y > -0.15 and not (0.25 < x < 1.45 and y > 0.45) and not (x < -0.25 and y > 0.85)) or y < -2.08, 130, 6, green="#5BB84C")
 
 
 def spacecity():
     base("#14122E", side="#0A0918")
-    cy, mg, am = mat("#22E6FF", emit=5), mat("#FF2FD0", emit=5), mat("#FFB02E", emit=4)
+    cy, mg, am = mat("#22E6FF", emit=2.6), mat("#FF2FD0", emit=2.6), mat("#FFB02E", emit=2.2)
     rnd = random.Random(11)
     for x, y, w, h in ((-1.75, 1.7, 0.8, 2.3), (-0.75, 1.8, 0.7, 1.5), (0.3, 1.75, 0.85, 2.7), (1.45, 1.7, 0.9, 1.9), (-1.85, 0.7, 0.6, 1.1), (1.9, 0.65, 0.55, 1.2)):
         box((w, w, h), (x, y, h / 2), "#2B2A55", 0.03)
@@ -765,6 +1269,35 @@ def spacecity():
             s = max(0.001, min(1, u * 7, (1 - u) * 7))
             r.scale = (s, s, s)
     ANIM.append(go)
+    planet = ball(0.36, (2.05, 2.5, 2.55), mat("#8C5BFF", 0.8, emit=0.25))
+    for i, (r, c) in enumerate(((0.52, "#FFB3F0"), (0.61, "#7CE8FF"))):
+        o = ring(r, 0.018, planet.location, mat(c, emit=1.6), rot=(0.35, 0.3, 0))
+        o.scale.z = 0.35
+    for x, z in ((-0.5, 2.6), (0.95, 2.95), (1.35, 2.5), (-2.45, 1.9), (-2.3, 2.45), (1.15, 2.2)):
+        st = ball(0.025, (x, 2.3, z), mat("#FFFFFF", emit=9))
+        ANIM.append(lambda t, st=st, x=x: setattr(st, "scale", (0.7 + 0.5 * math.sin(TAU * (2 * t) + x * 5),) * 3))
+    pods = []
+    for i in range(6):  # sky traffic between the towers
+        e = empty()
+        box((0.2, 0.09, 0.05), (0, 0, 0), "#C9CEE8", 0.02, e)
+        box((0.03, 0.08, 0.03), (0.1, 0, 0), mat("#FFFFFF", emit=10), 0, e)
+        box((0.03, 0.08, 0.03), (-0.1, 0, 0), mat("#FF2F5C", emit=4), 0, e)
+        pods.append(e)
+
+    def lanes(t):
+        for i, e in enumerate(pods):
+            u, d = (t + i / 6 * 1.0) % 1, (1, -1)[i % 2]
+            e.location = (lerp(-2.3, 2.3, u) * d, (1.2, 1.32)[i % 2], (1.05, 1.5)[i % 2])
+            k = max(0.001, min(1, u * 8, (1 - u) * 8))
+            e.scale, e.rotation_euler.z = (k, k, k), (0, math.pi)[i % 2]
+    ANIM.append(lanes)
+    for i in range(10):
+        for y, m_ in ((-1.75, cy), (0.25, mg)):
+            box((0.05, 0.05, 0.16), (-2.1 + i * 0.467, y, 0.08), m_, 0)
+    for y in (-0.93, -0.57):
+        o = cyl(0.05, 0.5, (0, 0, 0), mat("#5CF2FF", emit=3), 0, car, (0, -math.pi / 2, 0), 24, r2=0.0)
+        o.location = (-1.05, y + 0.75, 0.22)
+        ANIM.append(lambda t, o=o, y=y: setattr(o, "scale", (1, 1, 1 + 0.35 * math.sin(TAU * 14 * t + y * 9))))
 
 
 def mimi51():
@@ -802,6 +1335,42 @@ def mimi51():
             o.location = (math.cos(a) * 2.15, 0.5 + math.sin(a) * 1.25, 1.45 + 0.35 * math.sin(a * 2 + i))
             o.rotation_euler = (TAU * t + i, TAU * t * (1 if i % 2 else -1), i)
     ANIM.append(go)
+    for sx in (-1, 1):
+        ring(0.275, 0.022, (sx * 0.5, -0.36, 0.36), "#8C9BFF", pad)
+    box((0.42, 0.16, 0.06), (0, 0.42, 0.255), mat("#5B5BF0", 0.2, emit=1.5), 0.04, pad)
+    for sx in (-1, 1):
+        box((0.6, 0.16, 0.2), (sx * 0.98, 0.76, 0.05), "#C9CEE8", 0.07, pad)
+        cyl(0.05, 0.05, (sx * 0.38, 0.3, 0.26), "#3F497A", 0.01, pad)
+    more = []
+    p = empty()  # a chess pawn
+    cyl(0.14, 0.06, (0, 0, -0.18), "#2B2F45", 0.02, p)
+    cyl(0.1, 0.26, (0, 0, -0.03), "#2B2F45", 0.01, p, r2=0.045)
+    ball(0.09, (0, 0, 0.16), "#2B2F45", p)
+    more.append(p)
+    p = empty()  # a bowling pin
+    ball(0.1, (0, 0, -0.08), "#FFFFFF", p, (1, 1, 1.6))
+    ball(0.062, (0, 0, 0.16), "#FFFFFF", p, (1, 1, 1.25))
+    ring(0.055, 0.012, (0, 0, 0.08), "#E3262E", p)
+    more.append(p)
+    p = empty()  # a dice
+    box((0.32, 0.32, 0.32), (0, 0, 0), "#FF4F7B", 0.05, p)
+    for v_ in ((0.161, 0, 0), (0.08, 0.161, 0.08), (-0.08, 0.161, -0.08), (0.08, -0.161, 0.08), (0, -0.161, 0), (-0.08, -0.161, -0.08), (0.08, 0.08, 0.161), (-0.08, -0.08, 0.161)):
+        ball(0.032, v_, "#FFFFFF", p)
+    more.append(p)
+    p = empty()  # a snake with somewhere to be
+    for k in range(6):
+        ball(0.085 - 0.006 * k, (0.12 * (2.5 - k), 0.07 * math.sin(k * 1.4), 0), ("#5CD66B", "#3FB34F")[k % 2], p)
+    for sy in (-1, 1):
+        ball(0.022, (0.36, 0.035 * sy, 0.055), "#16181F", p)
+    more.append(p)
+
+    def drift(t):
+        for i, o in enumerate(more):
+            a = -TAU * (i / len(more) + t) + 0.9
+            o.location = (math.cos(a) * 1.25, 0.7 + math.sin(a) * 0.8, 2.6 + 0.15 * math.sin(2 * a + i))
+            o.rotation_euler = (0.4 * math.sin(TAU * t + i), 0.35 * math.cos(TAU * t + i), TAU * t + i)
+    ANIM.append(drift)
+    confetti(22, -2.2, 2.2, -0.7, 1.5, 0.3, 2.9)
 
 
 def number(n, front, cube_col, extras):
@@ -834,10 +1403,34 @@ def number(n, front, cube_col, extras):
     ANIM.append(orbit)
 
 
+def arcade(back, screens):
+    """Little arcade machines around the back of the stage, with their screens flickering."""
+    for i, c in enumerate(screens):
+        a = 2.17 + (i - (len(screens) - 1) / 2) * (0.5 if len(screens) < 6 else 0.41)
+        e = empty((math.cos(a) * 1.72, math.sin(a) * 1.72, 0.12))
+        e.rotation_euler.z, e.scale = a - math.pi / 2, (0.82,) * 3
+        box((0.42, 0.34, 0.95), (0, 0.04, 0.475), back, 0.04, e)
+        box((0.44, 0.2, 0.17), (0, -0.09, 0.98), mat(c, emit=0.7), 0.03, e)
+        box((0.36, 0.05, 0.3), (0, -0.135, 0.68), "#0E1030", 0.02, e)
+        scr = box((0.31, 0.03, 0.25), (0, -0.155, 0.68), mat(c, emit=1.6), 0.01, e)
+        box((0.4, 0.22, 0.07), (0, -0.2, 0.46), shade(back, 0.2), 0.02, e)
+        cyl(0.014, 0.09, (-0.09, -0.22, 0.53), "#16181F", 0, e, v=12)
+        ball(0.032, (-0.09, -0.22, 0.58), "#FF3B4E", e)
+        for k in range(3):
+            cyl(0.022, 0.03, (0.04 + k * 0.055, -0.22, 0.5), ("#FFD23F", "#5CD66B", "#4FDCFF")[k], 0.005, e, v=16)
+        ANIM.append(lambda t, scr=scr, i=i: setattr(scr, "scale", (1, 1, 0.82 + 0.18 * abs(math.sin(TAU * 3 * t + i)))))
+
+
 def mimi100():
     number("100", ("#FF4757", "#FFFFFF", "#18BFE0"), "#4FD8F5", [
         ball(0.22, (0, 0, 0), "#FF4757"), box((0.34, 0.34, 0.34), (0, 0, 0), "#FFD23F", 0.04),
         ring(0.2, 0.08, (0, 0, 0), "#18BFE0"), ball(0.2, (0, 0, 0), "#5CD66B"), cyl(0.2, 0.36, (0, 0, 0), "#FF8A3D", 0.03)])
+    arcade("#1B2A78", ("#FF4757", "#FFD23F", "#4FD8F5", "#5CD66B", "#FF8A3D"))
+    for i in range(20):
+        a = TAU * i / 20
+        b_ = ball(0.05, (math.cos(a) * 1.96, math.sin(a) * 1.96, 0.02), mat(("#FFD23F", "#FFFFFF")[i % 2], emit=2))
+        ANIM.append(lambda t, b_=b_, i=i: setattr(b_, "scale", ((1.25,) * 3 if (i + int(t * 16)) % 2 else (0.7,) * 3)))
+    confetti(28, -1.9, 1.9, -1.5, 1.5, 0.2, 2.9)
 
 
 def mimi200():
@@ -846,6 +1439,12 @@ def mimi200():
     number("200", ("#FFD23F", "#FF4757", "#FFD23F"), "#8CFF6B", [
         pac, box((0.34, 0.34, 0.34), (0, 0, 0), "#5CD66B", 0.03), star, box((0.4, 0.28, 0.05), (0, 0, 0), "#FFFFFF", 0.02),
         ball(0.22, (0, 0, 0), "#FF8A3D"), ring(0.2, 0.08, (0, 0, 0), "#C08CFF"), cyl(0.23, 0.42, (0, 0, 0), "#18BFE0", 0.02, r2=0.0, v=4), box((0.3, 0.3, 0.3), (0, 0, 0), "#FF4757", 0.03)])
+    arcade("#0B5B63", ("#FFD23F", "#8CFF6B", "#FF4757", "#C08CFF", "#4FD8F5", "#FF8A3D", "#FF7FD0"))
+    for i in range(24):
+        a = TAU * i / 24
+        b_ = ball(0.05, (math.cos(a) * 1.96, math.sin(a) * 1.96, 0.02), mat(("#8CFF6B", "#FFD23F")[i % 2], emit=2))
+        ANIM.append(lambda t, b_=b_, i=i: setattr(b_, "scale", ((1.25,) * 3 if (i + int(t * 16)) % 2 else (0.7,) * 3)))
+    confetti(44, -2.0, 2.0, -1.6, 1.6, 0.2, 3.0, seed=8)
 
 
 def openroad():
@@ -865,12 +1464,15 @@ def openroad():
     cyl(0.02, 0.5, (0, 0, 0.25), "#FF3B4E", 0, pin, r2=0.2, v=32)
     cyl(0.1, 0.03, (0, -0.225, 0.56), "#FFFFFF", 0.0, pin, (math.pi / 2, 0, 0), 32)
     halo = ring(0.4, 0.03, (0.1, -0.1, 0.05), mat("#FF3B4E", emit=1.2))
+    halo_out = fades(halo, 0.4)
 
     def go(t):
         pin.location = (0.1, -0.1, 0.12 + 0.28 * abs(math.sin(TAU * t)))
         pin.rotation_euler.z = 0.0
         s = 0.5 + 0.8 * ((2 * t) % 1)
         halo.scale = (s, s, max(0.02, 1 - (2 * t) % 1))
+        u = (2 * t) % 1
+        halo_out(u if u > 0.12 else 1 - 0.5 * u / 0.12)
     ANIM.append(go)
     fly = model(HCARS + "volt.glb", 1.15)
 
@@ -879,6 +1481,30 @@ def openroad():
         fly.location = (math.cos(a) * 1.0, 0.2 + math.sin(a) * 0.95, 2.35 + 0.12 * math.sin(2 * a))
         fly.rotation_euler = (-0.28, 0.0, a + math.pi / 2)
     ANIM.append(up)
+    for x, y, arm in ((-0.42, -0.62, (0, -0.35)), (0.62, 0.42, (0, 0.35)), (2.05, -0.62, (0, -0.35)), (-2.05, 0.42, (0, 0.35))):
+        lamp(x, y, 1.0, arm)
+    for y0 in (-1.15, 0.95):  # zebra crossings
+        for sx in (-1, 1):
+            for k in range(5):
+                box((0.2, 0.07, 0.012), (0.1 + sx * 0.52, y0 - 0.26 + k * 0.13, 0.034), "#F5F5F5", 0)
+    lights = []
+    for x, y in ((0.62, -0.68), (-0.42, 0.48)):
+        cyl(0.022, 0.75, (x, y, 0.37), "#2B2F3A", 0, v=14)
+        box((0.11, 0.1, 0.3), (x, y, 0.82), "#2B2F3A", 0.02)
+        lights.append([ball(0.036, (x + 0.02, y - 0.05, 0.91 - 0.09 * k), mat(c, emit=2.6)) for k, c in enumerate(("#FF3B3B", "#FFC83D", "#4CFF7A"))])
+
+    def change(t):
+        now = 2 if t < 0.5 else 1 if t < 0.62 else 0
+        for ls in lights:
+            for k, l in enumerate(ls):
+                l.scale = (1, 1, 1) if k == now else (0.35,) * 3
+    ANIM.append(change)
+    drive_lane([model(CARS + "basic_car.glb", 0.8)], -0.97, 0.04, direction=-1)
+    drive_lane([model(CARS + "truck.glb", 1.15)], 0.76, 0.04)
+    jets = [cyl(0.045, 0.3, (-0.62, sy * 0.2, 0.14), mat("#6FE3FF", emit=2.6), 0, fly, (0, -math.pi / 2, 0), 24, r2=0.0) for sy in (-1, 1)]
+    ANIM.append(lambda t: [setattr(j, "scale", (1, 1, 1 + 0.35 * math.sin(TAU * 13 * t + i))) for i, j in enumerate(jets)] and None)
+    cloud((-1.75, 1.2, 2.75), 0.28), cloud((1.9, 0.9, 2.55), 0.24, 0.2)
+    meadow(lambda x, y: (-0.7 < y < 0.5 and abs(x - 0.1) > 0.45 and not (-1.9 < x < -1.0 and y > -0.55) and not (x > 0.95 and y > -0.52)) or y < -1.6 and abs(x - 0.1) > 0.45, 120, 7, green="#8DB870")
 
 
 def hypercar():
@@ -912,6 +1538,40 @@ def hypercar():
             s = max(0.001, min(1, u * 6, (1 - u) * 6))
             h.scale = (s, s, s)
     ANIM.append(go)
+    for x in (-1.9, 0.0, 1.9):
+        lamp(x, 1.35, 1.05, (0, -0.3), "#FFFFFF", 12)
+    for k in range(3):  # a full grandstand
+        box((3.9, 0.2, 0.2 + 0.18 * k), (0, 1.62 + 0.2 * k, 0.1 + 0.09 * k), "#4A5060", 0.015)
+    rnd = random.Random(5)
+    crowd = []
+    for i in range(54):
+        c = ("#FFD23F", "#2EC8E8", "#FF5C7A", "#FFFFFF", "#8CFF6B", "#FF8A3D")[rnd.randrange(6)]
+        o = ball(0.055, (-1.85 + (i % 18) * 0.217 + rnd.uniform(-0.03, 0.03), 1.6 + 0.2 * (i // 18), 0.27 + 0.18 * (i // 18)), c, scale=(1, 1, 1.25))
+        crowd.append((o, o.location.z, (i % 18) / 18))
+    for x in (-1.6, 1.6):
+        box((0.06, 0.06, 0.5), (x, 1.75, 0.95), "#8A92A3", 0.01)
+    exhaust = [cyl(0.06, 0.45, (0, 0, 0), mat(c, emit=2.6), 0, car, (0, -math.pi / 2, 0), 28, r2=0.0) for c in ("#FF8A1F", "#FF8A1F")]
+    sparks = [box((0.09, 0.012, 0.012), (0, 0, 0), mat("#FFD98A", emit=14), 0) for _ in range(16)]
+    wind = [box((0.75, 0.012, 0.012), (0, 0, 0), mat("#FFFFFF", emit=1.2), 0) for _ in range(9)]
+    sp = [(rnd.random(), rnd.uniform(-0.35, 0.35), rnd.uniform(0.15, 0.6)) for _ in sparks]
+    wp = [(rnd.random(), rnd.uniform(-1.5, 0.75), rnd.uniform(0.25, 1.1)) for _ in wind]
+
+    def rush(t):
+        for o, z, ph in crowd:  # a wave goes along the seats
+            o.location.z = z + 0.1 * max(0, math.sin(TAU * (t - ph))) ** 3 + 0.015 * abs(math.sin(TAU * (4 * t + ph * 7)))
+        for i, o in enumerate(exhaust):
+            k = 1 + 0.4 * math.sin(TAU * 17 * t + i * 2)
+            o.location, o.scale = (-1.08 - 0.22 * k, (-0.2, 0.2)[i], 0.24), (1, 1, k)
+        for o, (ph, y, h) in zip(sparks, sp):
+            u = (t * 5 + ph) % 1
+            o.location = (car.location.x - 0.95 - 1.1 * u, car.location.y + y * (0.6 + u), 0.06 + h * 4 * u * (1 - u) * 0.5)
+            k = max(0.001, 1 - u)
+            o.scale = (k, k, k)
+        for o, (ph, y, z) in zip(wind, wp):
+            u = (ph - 3 * t) % 1
+            o.location = (lerp(-1.85, 1.85, u), y, z)
+            o.scale = (max(0.001, min(1, u * 5, (1 - u) * 5)), 1, 1)
+    ANIM.append(rush)
 
 
 def blockcraft():
@@ -965,6 +1625,41 @@ def blockcraft():
         p.rotation_euler = (0.15, 0.35 + 0.5 * max(0, math.sin(TAU * 4 * t)), 0.5)
         p.location.z = 1.1 + 0.05 * math.sin(TAU * t)
     ANIM.append(sw)
+    for i, (x, y, z, face) in enumerate(((-3, -3, 0, 0), (-1, -4, -1, 0), (0, -4, -1, 0), (-2, -4, 0, 0), (4, 0, 0, 1), (4, 2, -1, 1), (4, 1, 0, 1), (3, 3, -1, 1), (2, 4, 0, 1))):
+        c = ("#5FE0E8", "#FFD23F", "#FF5C5C")[i % 3]
+        for k in range(4):  # gems showing in the sides
+            u, v = (k % 2 - 0.5) * 0.2 + rnd.uniform(-0.04, 0.04), (k // 2 - 0.5) * 0.2 + rnd.uniform(-0.04, 0.04)
+            at = (x * s + u, y * s - s / 2, z * s + v) if face == 0 else (x * s + s / 2, y * s + u, z * s + v)
+            box((0.1, 0.1, 0.1), at, mat(c, 0.15, emit=0.5), 0.012)
+    pig = empty()
+    box((0.44, 0.28, 0.26), (0, 0, 0.3), "#FF9DB5", 0.02, pig)
+    head = empty((0.28, 0, 0.38), pig)
+    box((0.22, 0.25, 0.24), (0, 0, 0), "#FFABC0", 0.02, head)
+    box((0.05, 0.13, 0.09), (0.125, 0, -0.03), "#F07F9C", 0.01, head)
+    for sy in (-1, 1):
+        box((0.02, 0.04, 0.04), (0.112, sy * 0.085, 0.05), "#22242C", 0, head)
+    legs = [box((0.09, 0.09, 0.18), (sx * 0.15, sy * 0.09, 0.09), "#F58FA9", 0.01, pig) for sx in (-1, 1) for sy in (-1, 1)]
+
+    def trot(t):
+        a = TAU * t
+        pig.location = (-0.75 + 0.42 * math.cos(a), -1.05 + 0.42 * math.sin(a), 0.23 + 0.02 * abs(math.sin(TAU * 8 * t)))
+        pig.rotation_euler.z = a + math.pi / 2
+        head.rotation_euler.y = 0.12 * math.sin(TAU * 4 * t)
+        for i, l in enumerate(legs):
+            l.rotation_euler.y = 0.5 * math.sin(TAU * 8 * t + (0, math.pi, math.pi, 0)[i])
+    ANIM.append(trot)
+    for x, y, c in ((-3, -1, "#FF4D5E"), (-2, -3, "#FFD84A"), (0, -3, "#FF4D5E"), (1, 0, "#FFD84A"), (-4, 0, "#FFFFFF"), (4, 1, "#FF4D5E")):
+        box((0.03, 0.03, 0.14), (x * s, y * s, 0.3), "#3F9E45", 0)
+        box((0.09, 0.09, 0.08), (x * s, y * s, 0.4), c, 0.012)
+    for x, y in ((0.55, -0.15), (1.95, 0.35)):  # torches
+        box((0.05, 0.05, 0.26), (x, y, 0.36), WD, 0.005)
+        fl_ = box((0.07, 0.07, 0.09), (x, y, 0.53), mat("#FFB02E", emit=5), 0.01)
+        ANIM.append(lambda t, fl_=fl_, x=x: setattr(fl_, "scale", (1, 1, 1 + 0.3 * math.sin(TAU * 9 * t + x * 4))))
+    for i, (x, y, z) in enumerate(((1.5, 1.6, 2.6), (-0.4, 2.1, 3.0), (2.2, -0.4, 2.2))):  # square clouds
+        e = empty()
+        for dx, dy, w, d in ((0, 0, 0.75, 0.36), (0.2, 0.18, 0.42, 0.36), (-0.24, -0.12, 0.36, 0.3)):
+            box((w, d, 0.17), (dx, dy, 0), mat("#FFFFFF", 0.95, coat=0), 0.012, e)
+        ANIM.append(lambda t, e=e, x=x, y=y, z=z, i=i: setattr(e, "location", (x + 0.25 * math.sin(TAU * t + i * 2), y, z)))
 
 
 def phone(s=1.0, body="#22262F", screen="#4FC3FF"):
@@ -1019,6 +1714,38 @@ def phonedrop():
         near = max(0, 1 - k * 5)
         bed.location.z = 0.48 - 0.2 * near
     ANIM.append(go)
+    hit = [ring(0.5, 0.025, (0.35, -0.35, 0.54), mat("#FFD23F", emit=2.6)) for _ in range(2)]
+    hit_out = [fades(r_, 0.5) for r_ in hit]
+    bits = [box((0.07, 0.05, 0.02), (0, 0, 0), mat(("#4FC3FF", "#FFFFFF", "#FFD23F")[i % 3], emit=1.0), 0.004) for i in range(14)]
+    rnd = random.Random(2)
+    bp = [(TAU * i / 14, rnd.uniform(0.6, 1.3), rnd.uniform(0.7, 1.5)) for i in range(14)]
+
+    def smash(t):  # it lands halfway through
+        for i, r_ in enumerate(hit):
+            u = (t - 0.5 - i * 0.04) / 0.2
+            k = 0.001 if not 0 < u < 1 else 0.7 + 1.6 * u
+            r_.scale = (k, k, max(0.001, 1 - u) if 0 < u < 1 else 0.001)
+            hit_out[i](u)
+        for i, (o, (a, d, h)) in enumerate(zip(bits, bp)):
+            u = (t - 0.5) / 0.32
+            if 0 < u < 1:
+                o.location = (0.35 + math.cos(a) * d * u, -0.35 + math.sin(a) * d * u, 0.55 + h * 4 * u * (1 - u) * 0.7 - 0.4 * u)
+                o.rotation_euler = (9 * u + i, 7 * u, i)
+                k = min(1, (1 - u) * 4)
+                o.scale = (k, k, k)
+            else:
+                o.scale = (0.001,) * 3
+    ANIM.append(smash)
+    for i in range(6):  # bubbling lava
+        o = ball(0.07, (1.3 + 0.1 * i, 1.05 + 0.23 * (i % 3), 0.25), mat("#FFB02E", emit=8))
+        ANIM.append(lambda t, o=o, i=i: setattr(o, "scale", (max(0.001, math.sin(math.pi * ((2 * t + i / 6) % 1))),) * 3))
+    smoke(1.55, 1.3, 0.35, 6, 1.0, 0.1, "#FFE0C9", 0.1)
+    for y in (0.0, 0.42, 0.84):  # broken ones so far
+        q = phone(0.5, "#5B6170", "#22262F")
+        q.location, q.rotation_euler = (1.75, -1.75 + y, 0.04), (-math.pi / 2, 0, 0.4 + y)
+    can = empty((1.55, -0.35 + 0.1, 0.3))
+    lamp(-1.95, 1.95, 1.6, (0.3, -0.3), "#FFFFFF", 10), lamp(2.0, 0.35, 1.1, (-0.3, -0.1), "#FFFFFF", 10)
+    bpy.data.objects.remove(can)
 
 
 def phonetycoon():
@@ -1050,6 +1777,7 @@ def phonetycoon():
             u = (t * 0.25 + i / 4) % 1
             p.location = (lerp(-2.0, 2.0, u), -0.85, 0.42)
             p.rotation_euler = (-math.pi / 2, 0, 0)
+            p.scale = (0.72 * max(0.001, min(ease(u / 0.07), ease((1 - u) / 0.07))),) * 3
         f = max(0, math.sin(TAU * t + math.pi / 2)) ** 6
         press.location = (0, -0.85, 1.4 - 0.62 * f)
         ph0.location = (1.45, 1.35, 3.12 + 0.06 * math.sin(TAU * t))
@@ -1059,6 +1787,45 @@ def phonetycoon():
         for a, b in zip(p.children, items[0].children):
             a.data = b.data
     ANIM.append(go)
+    cyl(0.13, 0.75, (-1.75, 1.6, 1.7), "#C9503E", 0.02)
+    ring(0.13, 0.025, (-1.75, 1.6, 2.07), "#F5F0E6")
+    smoke(-1.75, 1.6, 2.15, 7, 0.95, 0.13)
+    words("PHONES", 0.3, (-0.95, 0.28, 1.45), mat("#FFD23F", emit=2.5), 0.03)
+    for x, y, z, r in ((1.75, -0.02, 0.13, 0.1), (1.45, 0.05, 0.13, -0.15), (1.62, 0.02, 0.39, 0.3), (2.0, 0.12, 0.13, 0.2)):
+        box((0.26, 0.26, 0.26), (x, y, z), "#D9A15E", 0.015, rot=(0, 0, r))
+        box((0.265, 0.05, 0.265), (x, y, z), "#F2D9A8", 0.004, rot=(0, 0, r))
+    lamp(0.55, 0.35, 1.05, (0, -0.35)), tree((2.05, 0.75, 0), 0.65), tree((0.55, 1.95, 0), 0.9)
+    bot = empty((-1.75, -1.65, 0))  # a robot waving the phones through
+    box((0.3, 0.24, 0.3), (0, 0, 0.36), "#F5F5F5", 0.05, bot)
+    box((0.26, 0.22, 0.2), (0, 0, 0.64), "#35BEEB", 0.05, bot)
+    for sx in (-1, 1):
+        ball(0.03, (sx * 0.06, 0.112, 0.66), mat("#FFFFFF", emit=5), bot)
+        cyl(0.06, 0.09, (sx * 0.1, 0, 0.07), "#3C4049", 0.02, bot, (0, math.pi / 2, 0))
+    cyl(0.01, 0.12, (0, 0, 0.79), "#5B6170", 0, bot, v=10)
+    ball(0.03, (0, 0, 0.86), mat("#FF3B4E", emit=8), bot)
+    arms = []
+    for sx in (-1, 1):
+        p_ = empty((sx * 0.18, 0, 0.46), bot)
+        cyl(0.035, 0.26, (0, 0, -0.12), "#C9CED8", 0.02, p_, v=20)
+        ball(0.05, (0, 0, -0.26), "#FFC800", p_)
+        arms.append(p_)
+
+    def wave(t):
+        arms[0].rotation_euler.x = 1.3 + 0.7 * math.sin(TAU * 2 * t)
+        arms[1].rotation_euler.x = 0.25 * math.sin(TAU * 2 * t)
+        bot.rotation_euler.z = -0.5 + 0.12 * math.sin(TAU * t)
+        bot.location.z = 0.02 * abs(math.sin(TAU * 2 * t))
+    ANIM.append(wave)
+    pops = [ball(0.045, (0, 0, 0), mat("#FFE680", emit=12)) for _ in range(8)]
+
+    def stamp(t):  # sparks as the press comes down
+        for i, o in enumerate(pops):
+            u = (t + 0.02) % 1 / 0.16
+            a = TAU * i / 8
+            o.location = (math.cos(a) * 0.5 * (0.6 + u), -0.85 + math.sin(a) * 0.5 * (0.6 + u), 0.45 + 0.5 * u * (1.4 - u))
+            o.scale = (max(0.001, 1 - u) if u < 1 else 0.001,) * 3
+    ANIM.append(stamp)
+    cloud((-0.4, 1.9, 2.7), 0.24), cloud((2.0, 0.3, 2.5), 0.2, 0.2)
 
 
 def sports():
@@ -1117,6 +1884,26 @@ def sports():
         db.location = (-1.1 + 0.25 * math.sin(TAU * t), 1.1, 0.25 + 0.7 * abs(math.sin(TAU * t + 0.9)))
         tb.location = (1.7, -1.0, 0.18 + 0.55 * abs(math.sin(TAU * 1.5 * t * 2 / 3 * 2 + 0.4)))
     ANIM.append(go)
+    team = []
+    for i, (c, x, y, turn) in enumerate((("#1D3B8B", 1.25, -1.55, 2.0), ("#E3262E", 0.55, 0.75, 1.2), ("#1D3B8B", -0.55, 0.55, 0.6), ("#E3262E", 0.3, -1.6, 2.9), ("#FFD23F", -1.65, -0.35, -0.2))):
+        e, sw = runner(c, ("#F2C9A0", "#8A5A3A", "#D9A57A")[i % 3], 0.95, hat=("#3A2A1E", "#16181F", "#C9803F")[i % 3])
+        team.append((e, sw, x, y, turn, i))
+
+    def match(t):
+        for e, sw, x, y, turn, i in team:
+            a = TAU * t + i * 1.3
+            jump = 0.42 * max(0, math.sin(TAU * t - (0.6, 2.2, 3.4, 5.0, 1.5)[i])) ** 4
+            e.location = (x + 0.14 * math.sin(a), y + 0.12 * math.cos(a), 0.02 + jump)
+            e.rotation_euler.z = turn + 0.35 * math.sin(a)
+            sw(TAU * 5 * t + i)
+    ANIM.append(match)
+    for x, y, arm in ((-2.15, 2.1, (0.35, -0.35)), (2.15, 2.1, (-0.35, -0.35))):
+        lamp(x, y, 2.0 if y > 0 else 1.2, arm, "#FFFFFF", 14)
+    box((0.95, 0.09, 0.5), (1.5, 2.05, 1.25), "#16181F", 0.03)
+    for x in (1.15, 1.85):
+        cyl(0.03, 1.0, (x, 2.07, 0.5), "#4A4F59", 0, v=16)
+    words("21 : 18", 0.24, (1.5, 1.99, 1.25), mat("#FFD23F", emit=5), 0.006)
+    ring(0.3, 0.014, (0, 1.5, 1.72), "#FFFFFF")
 
 
 def apex():
@@ -1128,14 +1915,14 @@ def apex():
     for x, h, w in ((-1.75, 0.95, 0.85), (-0.95, 0.65, 0.7), (1.0, 0.7, 0.75), (1.8, 1.05, 0.9)):
         cyl(w * 0.8, h, (x, 1.65, h / 2), "#5A2A6E", 0.02, r2=0.02, v=5)
     box((4.6, 2.1, 0.04), (0, -0.75, 0.01), "#3A1B55", 0)
-    box((4.6, 0.09, 0.08), (0, -1.8, 0.04), mat("#22E6FF", emit=5), 0)
-    box((4.6, 0.09, 0.08), (0, 0.3, 0.04), mat("#FF3FA8", emit=5), 0)
+    box((4.6, 0.09, 0.08), (0, -1.8, 0.04), mat("#22E6FF", emit=2.6), 0)
+    box((4.6, 0.09, 0.08), (0, 0.3, 0.04), mat("#FF3FA8", emit=2.6), 0)
     lines = [box((0.55, 0.09, 0.02), (0, -0.75, 0.035), "#FFD98A", 0) for _ in range(5)]
     car = model(CARS + "sports_car.glb", 2.1, "#E3262E")
     fl = []
     for y in (-0.26, 0.26):
         for l, c, r in ((0.75, "#FF7A1F", 0.14), (0.45, "#FFE680", 0.08)):
-            o = cyl(r, l, (0, 0, 0), mat(c, emit=5), 0, r2=0.0, v=20, rot=(0, -math.pi / 2, 0))
+            o = cyl(r, l, (0, 0, 0), mat(c, emit=2.4), 0, r2=0.0, v=20, rot=(0, -math.pi / 2, 0))
             o.parent = car
             fl.append((o, y, l))
     wind = [box((0.8, 0.02, 0.02), (0, 0, 0), mat("#FFE3F2", emit=1.5), 0) for _ in range(8)]
@@ -1157,6 +1944,42 @@ def apex():
             k = max(0.001, min(1, u * 6, (1 - u) * 6))
             o.scale = (k, 1, 1)
     ANIM.append(go)
+    palms = []
+    for i in range(6):  # palm trees rushing past
+        e = empty()
+        for k in range(5):
+            cyl(0.045 - 0.004 * k, 0.22, (0.02 * k * k * 0.5, 0, 0.1 + 0.2 * k), "#7A3F8A", 0.01, e, v=20)
+        for k in range(7):
+            b_ = TAU * k / 7
+            box((0.42, 0.1, 0.02), (0.16 + math.cos(b_) * 0.18, math.sin(b_) * 0.18, 1.02), "#2EC8A8", 0.008, e, (0, 0.5, b_))
+        ball(0.05, (0.16, 0, 0.98), "#FF9A3D", e)
+        palms.append((e, i / 6))
+    for x, w, h in ((-1.35, 0.3, 0.9), (-0.55, 0.26, 1.25), (0.15, 0.34, 0.8), (0.75, 0.24, 1.35), (1.4, 0.3, 1.0)):  # skyline
+        box((w, 0.2, h), (x, 1.15, h / 2), "#3A1B55", 0.01)
+        for k in range(int(h / 0.16)):
+            for q in (-1, 1):
+                if (k * 3 + int(x * 10) + q) % 4:
+                    box((w * 0.25, 0.01, 0.06), (x + q * w * 0.22, 1.045, 0.12 + k * 0.16), mat(("#FFD98A", "#FF7FD0", "#7CE8FF")[(k + q) % 3], emit=4), 0)
+    grid = [box((4.5, 0.02, 0.012), (0, 0, 0), mat("#FF3FA8", emit=3), 0) for _ in range(4)]
+    for i, o in enumerate(grid):
+        o.location = (0, 0.42 + i * 0.17, 0.006)
+
+    def blur(t):
+        for e, ph in palms:
+            u = (ph - 2 * t) % 1
+            e.location = (lerp(-2.15, 2.15, u), (0.62, -2.05)[int(ph * 6) % 2], 0)
+            k = max(0.001, min(1, u * 7, (1 - u) * 7)) * 0.8
+            e.scale = (k, k, k)
+    ANIM.append(blur)
+    sparks = [box((0.1, 0.014, 0.014), (0, 0, 0), mat("#FFE680", emit=14), 0) for _ in range(14)]
+    sp = [(rnd.random(), rnd.uniform(-0.4, 0.4), rnd.uniform(0.2, 0.6)) for _ in sparks]
+
+    def grind(t):
+        for o, (ph, y, h) in zip(sparks, sp):
+            u = (t * 5 + ph) % 1
+            o.location = (car.location.x - 0.9 - 0.9 * u, car.location.y + y, 0.06 + h * 2 * u * (1 - u))
+            o.scale = (max(0.001, 1 - u),) * 3
+    ANIM.append(grind)
 
 
 def crossfire():
@@ -1196,7 +2019,7 @@ def crossfire():
             f = seg(d, 0, 0.05) - seg(d, 0.2, 0.32) if d > 0 else 0
             p.rotation_euler.x = -1.45 * f
         seq = [0.12, 0.39, 0.66, 1.12]
-        j = 0 if t < 0.12 or t >= 0.72 else (1 if t < 0.45 else 2)
+        j = 0 if t < 0.18 or t >= 0.72 else (1 if t < 0.45 else 2)
         prev = (j - 1) % 3
         start = (0.72, 0.18, 0.45)[j] if j else 0.72
         k = ease(((t - start) % 1) / 0.14)
@@ -1205,6 +2028,184 @@ def crossfire():
         cross.location = (cx, cy - 0.12, cz)
         gun.rotation_euler = (math.atan2(cz - 0.5, 2.3), 0, -math.atan2(cx - 0.1, cy + 1.55))
     ANIM.append(go)
+    for i, (x, y, r) in enumerate(((-0.75, -1.35, 0.2), (0.95, -1.4, -0.25), (-1.0, -0.15, 0.1))):  # sandbags
+        for k in range(5):
+            b_ = ball(0.15, (x + (k % 3 - 1) * 0.24 + (0.12 if k > 2 else 0), y, 0.09 + (0.14 if k > 2 else 0)), "#C9A46C", scale=(1, 0.65, 0.55))
+            b_.rotation_euler.z = r
+    boom = [ring(0.2, 0.02, (0, 0, 0), mat("#FFD23F", emit=2.6), rot=(math.pi / 2, 0, 0)) for _ in tg]
+    boom_out = [fades(r_, 0.2) for r_ in boom]
+    chips_ = [[box((0.06, 0.06, 0.02), (0, 0, 0), ("#E3262E", "#FFFFFF")[k % 2], 0.004) for k in range(8)] for _ in tg]
+    flash = ball(0.16, (0, 0.98, 0.05), mat("#FFE680", emit=20), gun)
+
+    def burst(t):
+        f_ = 0.001
+        for (p, h, hit), r_, cs, out in zip(tg, boom, chips_, boom_out):
+            x, y = p.location.x, p.location.y - 0.15
+            u = (t - hit) / 0.13
+            k = 0.7 + 1.6 * u if 0 <= u <= 1 else 0.001
+            r_.location, r_.scale = (x, y, h), (k, k, max(0.05, 1 - u) if 0 <= u <= 1 else 0.001)
+            out(u)
+            for j, c in enumerate(cs):
+                a, v_ = TAU * j / 8, (t - hit) / 0.22
+                on = 0 < v_ < 1
+                c.location = (x + math.cos(a) * 0.75 * v_, y - 0.3 * v_, h + math.sin(a) * 0.6 * v_ - 0.9 * v_ * v_)
+                c.rotation_euler, c.scale = (v_ * 9, v_ * 7, j), ((1 - v_) if on else 0.001,) * 3
+            w = (t - (hit - 0.08)) / 0.03
+            if 0 <= w <= 1:
+                f_ = 1.2 * (1 - w) + 0.001
+        flash.scale = (f_, f_, f_)
+    ANIM.append(burst)
+    for x, y, c in ((-2.1, 2.1, "#E3262E"), (2.1, 2.1, "#1F5FD0"), (2.1, -2.1, "#1F5FD0"), (-2.1, -2.1, "#E3262E")):
+        cyl(0.022, 1.2, (x, y, 0.6), "#F7F7F7", 0, v=14)
+        e = empty((x, y, 1.03))
+        box((0.42, 0.015, 0.26), (0.21, 0, 0), c, 0.005, e)
+        ANIM.append(lambda t, e=e, x=x: setattr(e.rotation_euler, "z", 0.35 * math.sin(TAU * 2 * t + x)))
+    for x, y in ((-0.1, 1.85), (1.0, 1.75)):
+        cyl(0.17, 0.42, (x, y, 0.21), "#C9503E", 0.02)
+        ring(0.17, 0.012, (x, y, 0.3), "#F5F0E6"), ring(0.17, 0.012, (x, y, 0.13), "#F5F0E6")
+    meadow(lambda x, y: abs(x) > 1.3 or abs(y) > 1.5, 60, 9, green="#A9935A", flowers=("#E8D9A8", "#C9B27A", "#FFE9B0"))
+
+
+def airfield():
+    """Cleared to Land: a Skipper flying round and round, touching down on runway 09 each time."""
+    grass = "#7CC25E"
+    base(grass, side="#7A5A3C")
+    RY = -1.2
+    box((4.6, 1.0, 0.04), (0, RY, 0.012), "#3D424D", 0.0)
+    for y in (-0.46, 0.46):
+        box((4.5, 0.03, 0.01), (0, RY + y, 0.036), "#F5F5F5", 0)
+    for i in range(6):
+        box((0.36, 0.045, 0.01), (-0.45 + i * 0.52, RY, 0.036), "#F5F5F5", 0)
+    for k in range(6):
+        box((0.36, 0.07, 0.01), (-2.02, RY + (k - 2.5) * 0.14, 0.036), "#F5F5F5", 0)
+    for sy in (-1, 1):
+        box((0.42, 0.12, 0.01), (0.1, RY + sy * 0.24, 0.036), "#F5F5F5", 0)
+    for i in range(10):  # lights along the edges
+        for sy in (-1, 1):
+            x = lerp(-2.15, 2.15, i / 9)
+            cyl(0.022, 0.05, (x, RY + sy * 0.56, 0.03), "#5B6170", 0, v=12)
+            ball(0.03, (x, RY + sy * 0.56, 0.07), mat("#38F28A" if i == 0 else "#FF4A4A" if i == 9 else "#FFF3C4", emit=5))
+    for k in range(4):  # two white, two red: just right
+        box((0.09, 0.1, 0.07), (-0.95 + 0.0 * k, RY + 0.66 + k * 0.13, 0.07), "#F0F0F0", 0.01)
+        ball(0.032, (-1.0, RY + 0.66 + k * 0.13, 0.08), mat("#FFFFFF" if k > 1 else "#FF2A2A", emit=6))
+    # taxiway and apron
+    box((0.42, 0.95, 0.03), (1.55, -0.35, 0.008), "#4B505C", 0.0)
+    box((2.9, 1.0, 0.03), (0.35, 0.5, 0.008), "#4B505C", 0.0)
+    box((0.025, 0.95, 0.008), (1.55, -0.3, 0.027), "#FFC51F", 0)
+    box((2.4, 0.025, 0.008), (0.36, 0.17, 0.027), "#FFC51F", 0)
+    # hangar
+    h = empty((-0.95, 1.5, 0))
+    cyl(0.62, 1.1, (0, 0, 0.06), "#E9EEF5", 0.03, h, (math.pi / 2, 0, 0), 64)
+    box((1.24, 1.1, 0.12), (0, 0, 0.02), "#C6CFDB", 0.02, h)
+    box((0.86, 0.03, 0.44), (0, -0.55, 0.24), "#2E4A7D", 0.01, h)
+    for k in range(3):
+        box((0.02, 0.035, 0.44), (-0.22 + k * 0.22, -0.56, 0.24), "#DCE4EF", 0, h)
+    box((1.3, 1.12, 0.05), (0, 0, 0.0), "#F0B429", 0.01, h)
+    # control tower
+    tw = empty((0.62, 1.3, 0))
+    tw.scale = (0.88, 0.88, 0.88)
+    box((0.95, 0.75, 0.42), (0, 0.05, 0.21), "#DCE4EF", 0.03, tw)
+    for k in range(5):
+        box((0.12, 0.02, 0.15), (-0.34 + k * 0.17, -0.33, 0.24), mat("#FFE9A8", emit=1.0), 0, tw)
+    cyl(0.23, 1.15, (0, 0.08, 0.95), "#F7F9FC", 0.02, tw, r2=0.17)
+    for z in (0.72, 1.08):
+        cyl(0.226 - (z - 0.7) * 0.05, 0.1, (0, 0.08, z), "#E3262E", 0.004, tw)
+    cyl(0.26, 0.12, (0, 0.08, 1.54), "#C6CFDB", 0.01, tw, r2=0.38, v=8)
+    cyl(0.35, 0.24, (0, 0.08, 1.72), mat("#2A4C78", 0.08, 0.3, coat=1.0), 0.01, tw, r2=0.42, v=8)
+    for k in range(8):
+        a = TAU * (k + 0.5) / 8
+        box((0.02, 0.02, 0.27), (math.cos(a) * 0.385, 0.08 + math.sin(a) * 0.385, 1.72), "#F7F9FC", 0, tw, (0.0, 0, a))
+    cyl(0.46, 0.07, (0, 0.08, 1.88), "#F7F9FC", 0.02, tw, v=8)
+    cyl(0.02, 0.26, (0, 0.08, 2.03), "#5B6170", 0, tw, v=12)
+    dish = empty((0, 0.08, 2.14), tw)
+    box((0.42, 0.03, 0.12), (0, 0, 0), "#E3262E", 0.01, dish)
+    red = ball(0.035, (0.28, 0.2, 1.97), mat("#FF2A2A", emit=9), tw)
+    calls = [ring(0.4, 0.014, (0, 0.08, 1.72), mat("#59E0FF", emit=2.2), tw) for _ in range(2)]
+    call_out = [fades(r_, 0.4) for r_ in calls]
+
+    def talk(t):
+        dish.rotation_euler.z = TAU * t
+        k = 0.4 + 0.9 * pulse(t, 4)
+        red.scale = (k, k, k)
+        for i, (r_, out) in enumerate(zip(calls, call_out)):
+            u = (t * 2 + i / 2) % 1
+            k = 1.15 + 0.95 * u
+            r_.scale = (k, k, 1)
+            out(1 - 0.5 * min(1, u * 6) if u < 0.3 else 0.5 + 0.5 * (u - 0.3) / 0.7)
+    ANIM.append(talk)
+    # windsock
+    cyl(0.018, 0.75, (2.05, 0.62, 0.37), "#F7F7F7", 0, v=12)
+    sock = empty((2.05, 0.62, 0.72))
+    for k in range(5):
+        r = 0.085 - k * 0.011
+        cyl(r, 0.09, (0.06 + k * 0.09, 0, 0), "#FF6A2B" if k % 2 == 0 else "#FFFFFF", 0, sock, (0, math.pi / 2, 0), 24, r2=r - 0.011)
+
+    def flap(t):
+        sock.rotation_euler = (0, 0.22 + 0.1 * math.sin(TAU * 3 * t), 0.35 + 0.22 * math.sin(TAU * 2 * t))
+    ANIM.append(flap)
+    # the sign from the menu
+    for x, w, c, s_, tc in ((-2.0, 0.34, "#D8232F", "09", "#FFFFFF"), (-1.62, 0.36, "#FFC51F", "A", "#14120A")):
+        box((w, 0.08, 0.27), (x, -0.42, 0.2), c, 0.015)
+        words(s_, 0.2, (x, -0.465, 0.195), mat(tc, emit=0.5), 0.004)
+        for sx in (-1, 1):
+            cyl(0.015, 0.1, (x + sx * w * 0.32, -0.42, 0.04), "#3C4049", 0, v=10)
+    PL = "E:/owen-plane-game/models/"
+    zig = model(PL + "zigzag.glb", 0.72, soft=False)
+    zig.location, zig.rotation_euler.z = (0.42, 0.5, 0.025), -0.75
+    dart = model(PL + "dart.glb", 0.95, soft=False)
+    dart.location, dart.rotation_euler.z = (-0.72, 0.5, 0.025), -1.15
+    # the one that flies
+    was = set(bpy.data.objects)
+    fly = model(PL + "skipper.glb", 1.4, soft=False)
+    new = [o for o in bpy.data.objects if o not in was]
+    prop = next(o for o in new if o.name.split(".")[0] == "prop")
+    for o in new:
+        if o.name.split(".")[0] == "blade":
+            o.hide_render = True
+    prop.rotation_mode = "QUATERNION"
+    rest = prop.rotation_quaternion.copy()
+    blur = mat("#FFE08A", 0.4, coat=0.0).copy()
+    blur.node_tree.nodes["Principled BSDF"].inputs["Alpha"].default_value = 0.16
+    edge = mat("#FFC21A", 0.4, coat=0.0).copy()
+    edge.node_tree.nodes["Principled BSDF"].inputs["Alpha"].default_value = 0.6
+    cyl(0.9, 0.01, (0, 0.03, 0), blur, 0, prop, (math.pi / 2, 0, 0))
+    ring(0.92, 0.022, (0, 0.03, 0), edge, prop, (math.pi / 2, 0, 0))
+    for a in (0, 1):
+        cyl(0.07, 1.8, (0, 0.03, 0), blur, 0, prop, (0, a * math.pi / 2, 0), 12)
+
+    def at(t):
+        a = TAU * (t + 0.55)
+        return Vector((1.62 * math.sin(a), 0.2 - 1.4 * math.tanh(1.5 * math.cos(a)) / math.tanh(1.5), 0.035 + 2.5 * (0.5 - 0.5 * math.cos(a)) ** 1.35))
+
+    def pose(t):
+        d = 1 / 480
+        p, v, w = at(t), at(t + d) - at(t - d), None
+        w = at(t + 6 * d) - at(t + 4 * d)
+        q = at(t - 4 * d) - at(t - 6 * d)
+        turn = math.atan2(q.x * w.y - q.y * w.x, q.x * w.x + q.y * w.y) / (10 * d)
+        return p, math.atan2(v.y, v.x), math.atan2(v.z, math.hypot(v.x, v.y)), turn
+
+    def circuit_(t):
+        p, yaw, up, turn = pose(t)
+        low = min(1, p.z / 0.5)
+        fly.location = p
+        fly.rotation_euler = (-min(0.5, 0.05 * turn) * low, -(up * 0.75 + 0.07 * (1 - low)), yaw)
+        prop.rotation_quaternion = rest @ Quaternion((0, 1, 0), TAU * 9 * t)
+    ANIM.append(circuit_)
+    puffs = [ball(0.05, (0, 0, 0), mat("#FFFFFF", 0.95, coat=0.0)) for _ in range(8)]
+
+    def touch(t):  # a puff of smoke from each wheel
+        for i, o in enumerate(puffs):
+            u = (t - 0.435 - (i // 2) * 0.008) / 0.16
+            k = 0.001 if not 0 < u < 1 else 1.7 * math.sin(math.pi * u ** 0.6) * (0.7 + 0.1 * (i // 2))
+            o.location = (-0.16 + (i // 2) * 0.05 - 0.12 * u, RY + (1 if i % 2 else -1) * (0.21 + 0.1 * u), 0.05 + 0.16 * u)
+            o.scale = (max(0.001, k),) * 3
+    ANIM.append(touch)
+    for x, y, s_ in ((-1.95, 1.9, 0.95), (-1.6, 1.25, 0.7), (-2.0, 0.75, 0.8), (-0.12, 2.0, 0.85), (2.0, 1.95, 0.9), (1.45, 2.05, 0.7), (1.95, 1.3, 0.75)):
+        tree((x, y, 0), s_)
+    bush((-1.75, 0.25, 0), 0.8), bush((1.3, 1.45, 0), 0.7), bush((2.05, 0.1, 0), 0.8)
+    cloud((-2.45, 1.3, 2.75), 0.25), cloud((2.5, 1.3, 2.5), 0.27, 0.2), cloud((0.4, 2.4, 3.05), 0.2, 0.18)
+    meadow(lambda x, y: (y < -1.82 or -0.6 < y < -0.06 and abs(x - 1.55) > 0.3 and x > -0.8 or x < -1.25 and -0.25 < y < 1.0 or y > 1.05 and 1.15 < x), 120, 12, green="#6DB65B")
 
 
 def hubicon():
@@ -1228,6 +2229,7 @@ WORLDS = {
     "mimi-100": mimi100, "mimi-200": mimi200, "open-road-city": openroad, "hypercar": hypercar,
     "blockcraft": blockcraft, "phone-drop-lab": phonedrop, "phone-tycoon": phonetycoon,
     "sports-arena": sports, "apex-rush": apex, "crossfire-arena": crossfire,
+    "cleared-to-land": airfield,
     "hub-icon": hubicon,
 }
 
@@ -1239,23 +2241,32 @@ def stage(name):
     _mats.clear()
     ANIM.clear()
     sc = bpy.context.scene
-    for eng in ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"):
+    sc.render.engine = "CYCLES"
+    cy = sc.cycles
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    for kind in ("OPTIX", "CUDA", "HIP", "ONEAPI", "NONE"):
         try:
-            sc.render.engine = eng
-            break
+            prefs.compute_device_type = kind
+            prefs.get_devices()
         except TypeError:
-            pass
-    sc.eevee.taa_render_samples = 24
-    for k, v in (("use_raytracing", False), ("use_shadows", True)):
-        if hasattr(sc.eevee, k):
-            setattr(sc.eevee, k, v)
+            continue
+        if kind == "NONE" or any(d.type == kind for d in prefs.devices):
+            break
+    for d in prefs.devices:
+        d.use = d.type == kind
+    cy.device = "CPU" if kind == "NONE" else "GPU"
+    cy.samples, cy.adaptive_threshold = int(arg("--samples", 96)), 0.015
+    cy.use_denoising, cy.denoiser = True, "OPTIX" if kind == "OPTIX" else "OPENIMAGEDENOISE"
+    cy.max_bounces, cy.sample_clamp_indirect = 6, 3.0
+    cy.caustics_reflective = cy.caustics_refractive = False
     sc.render.resolution_x, sc.render.resolution_y = W, H
     sc.render.film_transparent = True
     sc.render.image_settings.file_format = "PNG"
     sc.render.image_settings.color_mode = "RGBA"
-    sc.render.image_settings.compression = 20
+    sc.render.image_settings.compression = 5
     sc.render.use_persistent_data = True
     sc.view_settings.view_transform = "Standard"
+    sc.view_settings.look = "None"
     w = bpy.data.worlds.new("w")
     w.use_nodes = True
     bg = w.node_tree.nodes.get("Background") or w.node_tree.nodes.new("ShaderNodeBackground")
@@ -1263,7 +2274,7 @@ def stage(name):
     bg.inputs[0].default_value = (0.62, 0.72, 1.0, 1) if not dark else (0.35, 0.3, 0.7, 1)
     bg.inputs[1].default_value = 0.55 if not dark else 0.4
     sc.world = w
-    for loc, e, size, col in (((-4.5, -5.5, 8.5), 900 if not dark else 420, 3.5, (1, 0.95, 0.86)), ((7, -3, 4), 220, 5, (0.8, 0.88, 1)), ((2, 7, 6), 300, 4, (1, 0.9, 0.95))):
+    for loc, e, size, col in (((-4.5, -5.5, 8.5), 1000 if not dark else 420, 1.7, (1, 0.94, 0.84)), ((7, -3, 4), 160, 5, (0.8, 0.88, 1)), ((2, 7, 6), 300, 4, (1, 0.9, 0.95))):
         l = bpy.data.lights.new("l", "AREA")
         l.energy, l.size, l.color = e, size, col
         o = bpy.data.objects.new("l", l)
@@ -1274,9 +2285,13 @@ def stage(name):
     cam.lens = 53
     co = bpy.data.objects.new("c", cam)
     sc.collection.objects.link(co)
-    co.location = (6.6, -9.6, 7.0)
-    co.rotation_euler = (Vector((0, 0, 0.62)) - co.location).to_track_quat("-Z", "Y").to_euler()
     sc.camera = co
+
+    def look(t):  # the whole world turns a little from side to side
+        a = math.atan2(-9.6, 6.6) + (0.13 * math.sin(TAU * t) if name != "hub-icon" else 0)
+        co.location = (math.cos(a) * 11.65, math.sin(a) * 11.65, 7.0 + (0.25 * math.sin(TAU * t + 1.2) if name != "hub-icon" else 0))
+        co.rotation_euler = (Vector((0, 0, 0.62)) - co.location).to_track_quat("-Z", "Y").to_euler()
+    ANIM.append(look)
 
 
 def run():
@@ -1288,12 +2303,17 @@ def run():
         sc = bpy.context.scene
         build()
         d = os.path.join(OUT, name)
-        os.makedirs(d, exist_ok=True)
-        frames = [20] if STILL else range(FRAMES)
+        if not STILL:
+            os.makedirs(d, exist_ok=True)
+        frames = [int(arg("--frame", 66))] if STILL else range(int(arg("--from", 0)), int(arg("--to", FRAMES)))
+        if arg("--pick"):
+            frames = [f for a in arg("--pick").split(",") for f in range(int(a.split("-")[0]), int(a.split("-")[-1]) + 1)]
         for f in frames:
+            sc.render.filepath = os.path.join(d, "%04d.png" % f) if not STILL else os.path.join(OUT, name + ".png")
+            if not STILL and os.path.exists(sc.render.filepath):
+                continue  # carry on after a stop
             for fn in ANIM:
                 fn(f / FRAMES)
-            sc.render.filepath = os.path.join(d, "%04d.png" % f) if not STILL else os.path.join(OUT, name + ".png")
             bpy.ops.render.render(write_still=True)
         print("WORLD", name, "ok", flush=True)
 

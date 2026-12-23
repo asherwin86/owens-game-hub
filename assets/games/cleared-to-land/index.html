@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cleared to Land | Owen's Games</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="loading" data-hub="wait">
+<canvas id="world"></canvas>
+<div id="hud" hidden>
+  <canvas id="dials"></canvas>
+  <div id="top"><div id="task"><b></b><span></span></div><div id="tip" role="status"></div></div>
+  <section id="radio" aria-label="Radio">
+    <header><output id="freq"></output><span id="who"></span></header>
+    <ol id="log"></ol>
+    <div id="replies"></div>
+  </section>
+  <div id="helpers"></div>
+  <canvas id="mini"></canvas>
+  <div id="fast"></div>
+</div>
+<main id="menu" hidden></main>
+<div id="card" hidden></div>
+<div id="toast" role="status"></div>
+<div id="load"><div class="sign red">09-27</div><div class="sign">Cleared to Land</div><p>Getting the islands ready</p></div>
+<script src="game.js"></script>
+</body>
+</html>

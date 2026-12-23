@@ -206,6 +206,9 @@ async function unrealEditor(project) {
   return null;
 }
 
+/** Where a game that comes with the hub lives. In the installed app those files sit beside the packed ones, so they're real files. */
+const insidePath = (g) => path.join(__dirname, '../../assets', g.inside).replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
+
 /**
  * Finds every game. `report` gets partial results as each step finishes, so the hub fills in quickly.
  * Returns { id: { path, how } }.
@@ -214,6 +217,7 @@ async function detectAll({ games, settings, cache = {}, readLink, report = () =>
   const result = {};
   const local = games.filter((g) => g.find);
   const missing = () => local.filter((g) => !result[g.id]);
+  for (const g of games) if (g.inside && await exists(insidePath(g))) result[g.id] = { path: insidePath(g), how: 'inside' };
 
   await Promise.all(local.map(async (g) => {
     const mine = settings.paths?.[g.id];
@@ -245,4 +249,4 @@ async function detectAll({ games, settings, cache = {}, readLink, report = () =>
   return { result, stats };
 }
 
-module.exports = { detectAll, scan, pick, fits, parseUninstall, robloxReady, unrealEditor, exists, run };
+module.exports = { insidePath, detectAll, scan, pick, fits, parseUninstall, robloxReady, unrealEditor, exists, run };

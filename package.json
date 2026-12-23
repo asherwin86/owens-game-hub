@@ -1,7 +1,7 @@
 {
   "name": "owens-game-hub",
   "productName": "Owen's Game Hub",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "One place to launch every game Owen and Jack have made.",
   "author": "Owen",
   "license": "MIT",
@@ -28,6 +28,9 @@
       "build/icon.ico",
       "package.json",
       "!node_modules/koffi/doc/**"
+    ],
+    "asarUnpack": [
+      "assets/games/**"
     ],
     "publish": {
       "provider": "github",
