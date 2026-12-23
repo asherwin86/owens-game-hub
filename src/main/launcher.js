@@ -63,14 +63,21 @@ const FILL = `
   #unity-canvas{width:100%!important;height:100%!important;display:block!important}
   #unity-footer{display:none!important}`;
 
-async function openWeb(game, file, { BrowserWindow, shell, port, icon }) {
+async function openWeb(game, file, { BrowserWindow, shell, port, icon, saves }) {
   const server = await serve(path.dirname(file), port);
   const origin = `http://127.0.0.1:${server.address().port}`;
+  const mine = game.inside && saves; // it comes with the hub, so it knows how to use a save file
+  if (mine) saves.begin(game.id);
   const win = new BrowserWindow({
     width: 1280, height: 760, minWidth: 640, minHeight: 400, title: game.title, backgroundColor: '#111111', icon, autoHideMenuBar: true,
-    webPreferences: { partition: 'persist:web-games', contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+    webPreferences: { partition: 'persist:web-games', contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, ...(mine && { preload: path.join(__dirname, 'game-preload.js') }) },
   });
   win.setMenu(null);
+  if (mine) {
+    win.webContents.ipc.on('save:load', (e) => { e.returnValue = saves.load(game.id); });
+    win.webContents.ipc.on('save:keep', (e, text) => { e.returnValue = saves.keep(game.id, text); });
+  }
+  win.on('close', () => win.webContents.session.flushStorageData()); // write down what the game's own browser copy still has waiting
   win.on('page-title-updated', (e) => e.preventDefault());
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(origin)) e.preventDefault(); });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });

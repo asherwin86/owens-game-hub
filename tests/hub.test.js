@@ -11,6 +11,7 @@ const games = require('../src/main/catalog');
 const { insidePath, detectAll, scan, pick, fits, parseUninstall } = require('../src/main/detect');
 const { serve, launch, clash, findPython, cleanEnv } = require('../src/main/launcher');
 const { Store } = require('../src/main/store');
+const { Saves } = require('../src/main/saves');
 const { install, lookup } = require('../src/main/installer');
 const { makeUpdater } = require('../src/main/updater');
 const { EventEmitter } = require('events');
@@ -271,4 +272,21 @@ test('Roblox games open in the app, or in the browser when there\'s no app', asy
   assert.deepStrictEqual(await launch(G('blockcraft'), undefined, ctx(true)), { done: null, exe: 'robloxplayerbeta.exe' });
   assert.deepStrictEqual(await launch(G('blockcraft'), undefined, ctx(false)), { done: null, browser: true });
   assert.deepStrictEqual(opened, ['roblox://experiences/start?placeId=116702321774247', 'https://play.roblox.com/games/start?placeId=116702321774247']);
+});
+
+test('a game that comes with the hub never loses its save', () => {
+  const dir = path.join(tmp(), 'saves'), s = new Saves(dir), file = path.join(dir, 'g.json');
+  assert.strictEqual(s.load('g'), null);
+  s.begin('g'); // nothing to put aside the first time
+  assert.ok(s.keep('g', '{"stars":3}')); assert.ok(s.keep('g', '{"stars":6}'));
+  assert.strictEqual(s.load('g'), '{"stars":6}');
+  s.begin('g'); assert.ok(s.keep('g', '{"stars":9}'));
+  assert.strictEqual(s.load('g'), '{"stars":9}');
+  fs.writeFileSync(file, '{"stars":'); assert.strictEqual(s.load('g'), '{"stars":6}', 'a damaged file means the one from last time');
+  s.begin('g'); assert.strictEqual(s.load('g'), '{"stars":6}', 'a damaged file is never put aside over a good one');
+  fs.rmSync(file); assert.strictEqual(s.load('g'), '{"stars":6}');
+  for (const bad of ['', 'nonsense', 'null', undefined, 7, '"' + 'x'.repeat(3e6) + '"']) assert.ok(!s.keep('g', bad));
+  assert.strictEqual(s.load('g'), '{"stars":6}');
+  assert.deepStrictEqual(fs.readdirSync(dir), ['g.old.json'], 'no leftovers');
+  const stuck = put(tmp(), 'a-file'), full = new Saves(path.join(stuck, 'saves')); const warn = console.warn; console.warn = () => {}; assert.strictEqual(full.keep('g', '{}'), false, 'a folder it cannot write to is not a crash'); console.warn = warn;
 });

@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const games = require('./catalog');
 const { Store } = require('./store');
+const { Saves } = require('./saves');
 const { detectAll, robloxReady, fits } = require('./detect');
 const { launch, clash, installAddons } = require('./launcher');
 const installer = require('./installer');
@@ -95,7 +96,7 @@ async function start(id, from) {
     if (cover) setTimeout(() => { if (starting && !moved) send('covered', true); }, 650); // nobody can see the hub now, so let the game have the graphics card
 
     const { done, pid, page, exe, browser } = await launch(g, places[id]?.path, {
-      settings: store.data.settings, logDir: path.join(app.getPath('userData'), 'logs'), shell, BrowserWindow, icon: ICON, roblox,
+      settings: store.data.settings, logDir: path.join(app.getPath('userData'), 'logs'), saves: new Saves(path.join(app.getPath('userData'), 'saves')), shell, BrowserWindow, icon: ICON, roblox,
       size: full ? screen.dipToScreenRect(null, screen.getPrimaryDisplay().bounds) : null,
     });
     store.played(id);

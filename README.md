@@ -41,7 +41,7 @@ Hubs that are already installed find it by themselves. The `game-downloads` rele
 
 Add an entry to `src/main/catalog.js`, then put `<id>.webm`, `<id>-s.webm` and `<id>.webp` in `assets/previews`.
 A game that comes with the hub goes in `assets/games/<id>`, with `inside` in its entry instead of `find` and `get`.
-Cleared to Land is one: build it in its own folder, then `node tools/add_inside.js cleared-to-land <its dist folder>` copies it in.
+Cleared to Land is one: build it in its own folder, then `node tools/add_inside.js cleared-to-land <its dist folder>` copies it in. Its save is kept in `%APPDATA%\Owen's Game Hub\saves` as well as in the game's own window (`src/main/saves.js`).
 Screenshots go in `assets/shots` as `<id>-1.jpg`, `<id>-2.jpg` and so on. `npm test` tells you if anything is missing.
 
 The little moving worlds are made in Blender: `tools/render_worlds.py` renders them and `tools/encode_worlds.py` turns them into videos.
