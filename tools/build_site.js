@@ -16,8 +16,10 @@ const WHO = { owen: 'Owen', jack: 'Jack', both: 'Owen and Jack' };
 const by = (id) => games.find((g) => g.id === id);
 
 // The games that run on a web page, in the order they're shown. A Unity game that lives on this site has a tip for its loading screen.
+// Low Orbit is live: it runs on Owen's PC, so page.js asks that PC if there's room before offering it. Until it answers, the panel offers the Windows game.
 const BROWSER = [
   { id: 'cleared-to-land', url: 'cleared-to-land/', note: 'Best on a computer, with a keyboard or a controller', fresh: true },
+  { id: 'low-orbit', url: 'https://orbit.lightningreward.com/', live: true, fresh: true },
   { id: 'tag-game', url: 'https://owen-tag-game.onrender.com/#play', note: 'Phone, tablet or computer. Press Play Tag Game on the next page' },
   { id: 'sky-hop-party', url: 'sky-hop-party/', note: 'Phone, tablet or computer', tip: 'Playing online? Use a nickname. Everyone in your race can see it.' },
   { id: 'mimi-51', url: 'https://www.lightningreward.com/', note: 'Phone, tablet or computer' },
@@ -33,17 +35,18 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const lum = (h) => { const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const inkOn = (h) => ((lum(h) + 0.05) / (lum('#14161C') + 0.05) > 1.05 / (lum(h) + 0.05) ? '#14161C' : '#FFFFFF');
 const paint = (g) => `--c:${g.color};--k:${inkOn(g.color)}`;
+const GET = 'M10.5 4h3v7h3.7L12 16.6 6.8 11h3.7zM5 18h14v2.4H5z';           // an arrow into a tray
 const world = (g, eager) => `<span class="world"><img src="worlds/${g.id}.webp" data-video="worlds/${g.id}.webm" alt="" width="800" height="600"${eager ? '' : ' loading="lazy"'}></span>`;
 
-const panel = ({ id, url, note, fresh }, i) => { const g = by(id); return `
-      <a class="panel${fresh ? ' wide' : ''}" style="${paint(g)}" href="${esc(url)}">
+const panel = ({ id, url, note, fresh, live }, i) => { const g = by(id); return `
+      <a class="panel${fresh ? ' wide' : ''}" style="${paint(g)}" ${live ? `id="live" data-live="${esc(url)}" href="${REPO}/releases/latest"` : `href="${esc(url)}"`}>
         ${world(g, i < 3)}
         <span class="words">
           <small>${fresh ? 'New. ' : ''}${esc(g.genre)}, made by ${WHO[g.by]}</small>
           <strong>${esc(g.title)}</strong>
           <span>${esc(g.tagline)}</span>
-          <b class="go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg>Play</b>
-          <em>${esc(note)}</em>
+          <b class="go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${live ? GET : 'M7 4.5v15l12-7.5z'}" fill="currentColor"/></svg>${live ? '<span>Get it for Windows</span>' : 'Play'}</b>
+          <em>${live ? "Free in Owen's Game Hub" : esc(note)}</em>
         </span>
       </a>`; };
 const tile = (g) => `
