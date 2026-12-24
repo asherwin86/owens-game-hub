@@ -11,6 +11,7 @@ const CREATE = { detached: true, windowsHide: false };
 function cleanEnv() {
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (/^(ELECTRON_|PORTABLE_EXECUTABLE|_MEI|_PYI|PYTHONHOME)/i.test(k)) delete env[k];
+  if (!process.defaultApp) env.OWENS_GAME_HUB = process.execPath; // so a game's Quit can bring the hub back to the front
   return env;
 }
 
