@@ -176,10 +176,10 @@ test('installs a missing game from GitHub, then finds it', async (t) => {
 
 test('games in the shared downloads release are looked up there', async (t) => {
   const asked = [];
-  const names = ['Traffic-Windows.zip', 'Cash-Grab-Getaway-Windows.zip', 'Island-Kart-Rush-Web.zip', 'Space-City-Racing-Windows.zip'];
+  const names = ['Traffic-Windows.zip', 'Cash-Grab-Getaway-Windows.zip', 'Island-Kart-Rush-Web.zip'];
   t.mock.method(global, 'fetch', async (url) => { asked.push(url); return Response.json({ tag_name: 'game-downloads', assets: names.map((name) => ({ name, size: 1, browser_download_url: 'https://github.com/x/' + name })) }); });
   const got = [];
-  for (const id of ['traffic', 'cash-grab-getaway', 'island-kart-rush', 'space-city-racing']) got.push((await lookup(G(id))).name);
+  for (const id of ['traffic', 'cash-grab-getaway', 'island-kart-rush']) got.push((await lookup(G(id))).name);
   assert.deepStrictEqual(got, names);
   assert.ok(asked.every((u) => u.endsWith('/owens-game-hub/releases/tags/game-downloads')));
   assert.ok(games.every((g) => g.kind === 'roblox' || g.get || g.inside), 'every PC game has a download');
@@ -209,14 +209,14 @@ test('the updater downloads quietly, installs on close, and respects the switch'
   assert.strictEqual((await makeUpdater(broken, { onChange() {}, isOn: () => true }).check()).step, 'failed');
 });
 
-test('Space City Racing runs as a project or as a finished game', async () => {
-  const root = tmp(), g = G('space-city-racing');
-  const exe = put(root, 'game/SpaceCityRacing.exe', 'not really a program');
+test('an Unreal game runs as a project or as a finished game', async () => {
+  const root = tmp(), g = { id: 'made-in-unreal', title: 'Made in Unreal', kind: 'unreal', find: { file: 'MadeInUnreal.uproject', exe: ['MadeInUnreal.exe'], prefer: '.uproject' } };
+  const exe = put(root, 'game/MadeInUnreal.exe', 'not really a program');
   assert.strictEqual((await scan([g], [{ dir: root }])).found[g.id], exe);
   const opened = [];
   await launch(g, exe, { settings: {}, logDir: tmp(), shell: { openPath: async (f) => { opened.push(f); return ''; } } });
   assert.deepStrictEqual(opened, [exe], 'the finished game starts without looking for Unreal');
-  const project = put(root, 'dev/SpaceCityRacing.uproject', '{}');
+  const project = put(root, 'dev/MadeInUnreal.uproject', '{}');
   fs.utimesSync(project, 1, 1);
   assert.strictEqual((await scan([g], [{ dir: root }])).found[g.id], project, 'the project wins, even when it is older');
   assert.strictEqual(await fits(g, put(root, 'x/Other.exe')), false);

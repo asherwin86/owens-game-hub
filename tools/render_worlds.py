@@ -33,7 +33,6 @@ W, H = 1600, 1200    # the hub shows these up to about 1150 wide, and twice that
 TAU = math.tau
 CARS = "E:/traffic/assets/"
 HCARS = "E:/bigest highway/assets/models/"
-SPACE_CAR = "E:/space city racing/Art/Blender/SpaceCar.blend"
 
 # ---------------------------------------------------------------- helpers
 _mats = {}
@@ -1214,92 +1213,6 @@ def money():
     meadow(lambda x, y: y < -1.05 and y > -1.28 or (y > -0.15 and not (0.25 < x < 1.45 and y > 0.45) and not (x < -0.25 and y > 0.85)) or y < -2.08, 130, 6, green="#5BB84C")
 
 
-def spacecity():
-    base("#14122E", side="#0A0918")
-    cy, mg, am = mat("#22E6FF", emit=2.6), mat("#FF2FD0", emit=2.6), mat("#FFB02E", emit=2.2)
-    rnd = random.Random(11)
-    for x, y, w, h in ((-1.75, 1.7, 0.8, 2.3), (-0.75, 1.8, 0.7, 1.5), (0.3, 1.75, 0.85, 2.7), (1.45, 1.7, 0.9, 1.9), (-1.85, 0.7, 0.6, 1.1), (1.9, 0.65, 0.55, 1.2)):
-        box((w, w, h), (x, y, h / 2), "#2B2A55", 0.03)
-        c = rnd.choice((cy, mg, am))
-        for k in (-1, 1):
-            box((0.03, 0.03, h * 0.94), (x + k * w * 0.47, y - w / 2, h / 2), c, 0)
-        for z in range(1, int(h / 0.35)):
-            box((w * 0.6, 0.02, 0.05), (x, y - w / 2 - 0.005, z * 0.35), mat("#7C8CFF", emit=1.4), 0)
-            box((0.02, w * 0.6, 0.05), (x + w / 2 + 0.005, y, z * 0.35), mat("#7C8CFF", emit=1.4), 0)
-        box((w * 1.02, w * 1.02, 0.04), (x, y, h), c, 0)
-    box((4.6, 1.6, 0.05), (0, -0.75, 0.02), "#1E1C3F", 0.0)
-    box((4.6, 0.06, 0.07), (0, -1.55, 0.05), cy, 0)
-    box((4.6, 0.06, 0.07), (0, 0.05, 0.05), mg, 0)
-    bars = [box((0.32, 0.05, 0.02), (0, -0.75, 0.055), am, 0) for _ in range(6)]
-    before = set(bpy.data.objects)
-    with bpy.data.libraries.load(SPACE_CAR) as (src, dst):
-        dst.objects = src.objects
-    car, off = empty(), empty()
-    off.parent = car
-    parts = [o for o in dst.objects if o and o.name.split(".")[0] in ("SK_SpaceCar", "Armature")]
-    for o in parts:
-        bpy.context.scene.collection.objects.link(o)
-    bpy.context.view_layer.update()
-    lo, hi = Vector((1e9,) * 3), Vector((-1e9,) * 3)
-    for o in parts:
-        if o.type == "MESH":
-            for c in o.bound_box:
-                p = o.matrix_world @ Vector(c)
-                lo, hi = Vector(map(min, lo, p)), Vector(map(max, hi, p))
-    k = 1.75 / max(hi.x - lo.x, hi.y - lo.y)
-    off.scale = (k, k, k)
-    mid = (lo + hi) / 2
-    inner = empty((-mid.x, -mid.y, -lo.z), off)
-    for o in parts:
-        if o.parent is None or o.parent not in parts:
-            o.parent = inner
-    if hi.y - lo.y > hi.x - lo.x:
-        off.rotation_euler.z = math.pi / 2
-    rings = [ring(0.72, 0.04, (0, -0.75, 0.75), (cy, mg)[i % 2], rot=(0, math.pi / 2, 0)) for i in range(2)]
-
-    def go(t):
-        car.location = (0.1 * math.sin(TAU * t), -0.75 + 0.18 * math.sin(TAU * t + 1), 0.2 + 0.05 * math.sin(TAU * 2 * t))
-        car.rotation_euler = (0.1 * math.cos(TAU * t + 1), 0, 0.05 * math.cos(TAU * t))
-        for i, b in enumerate(bars):
-            u = (i / 6 - t * 1.0 * 3) % 1
-            b.location.x = lerp(-2.15, 2.15, u)
-        for i, r in enumerate(rings):
-            u = (i / 2 - t) % 1
-            r.location.x = lerp(-2.2, 2.2, u)
-            s = max(0.001, min(1, u * 7, (1 - u) * 7))
-            r.scale = (s, s, s)
-    ANIM.append(go)
-    planet = ball(0.36, (2.05, 2.5, 2.55), mat("#8C5BFF", 0.8, emit=0.25))
-    for i, (r, c) in enumerate(((0.52, "#FFB3F0"), (0.61, "#7CE8FF"))):
-        o = ring(r, 0.018, planet.location, mat(c, emit=1.6), rot=(0.35, 0.3, 0))
-        o.scale.z = 0.35
-    for x, z in ((-0.5, 2.6), (0.95, 2.95), (1.35, 2.5), (-2.45, 1.9), (-2.3, 2.45), (1.15, 2.2)):
-        st = ball(0.025, (x, 2.3, z), mat("#FFFFFF", emit=9))
-        ANIM.append(lambda t, st=st, x=x: setattr(st, "scale", (0.7 + 0.5 * math.sin(TAU * (2 * t) + x * 5),) * 3))
-    pods = []
-    for i in range(6):  # sky traffic between the towers
-        e = empty()
-        box((0.2, 0.09, 0.05), (0, 0, 0), "#C9CEE8", 0.02, e)
-        box((0.03, 0.08, 0.03), (0.1, 0, 0), mat("#FFFFFF", emit=10), 0, e)
-        box((0.03, 0.08, 0.03), (-0.1, 0, 0), mat("#FF2F5C", emit=4), 0, e)
-        pods.append(e)
-
-    def lanes(t):
-        for i, e in enumerate(pods):
-            u, d = (t + i / 6 * 1.0) % 1, (1, -1)[i % 2]
-            e.location = (lerp(-2.3, 2.3, u) * d, (1.2, 1.32)[i % 2], (1.05, 1.5)[i % 2])
-            k = max(0.001, min(1, u * 8, (1 - u) * 8))
-            e.scale, e.rotation_euler.z = (k, k, k), (0, math.pi)[i % 2]
-    ANIM.append(lanes)
-    for i in range(10):
-        for y, m_ in ((-1.75, cy), (0.25, mg)):
-            box((0.05, 0.05, 0.16), (-2.1 + i * 0.467, y, 0.08), m_, 0)
-    for y in (-0.93, -0.57):
-        o = cyl(0.05, 0.5, (0, 0, 0), mat("#5CF2FF", emit=3), 0, car, (0, -math.pi / 2, 0), 24, r2=0.0)
-        o.location = (-1.05, y + 0.75, 0.22)
-        ANIM.append(lambda t, o=o, y=y: setattr(o, "scale", (1, 1, 1 + 0.35 * math.sin(TAU * 14 * t + y * 9))))
-
-
 def mimi51():
     pad = empty((0, 0, 0.5))
     pad.rotation_euler = (0.62, 0, 0)
@@ -2225,7 +2138,7 @@ def hubicon():
 WORLDS = {
     "traffic": traffic, "biggest-highway": highway, "cash-grab-getaway": cashgrab, "drone-sim": drone,
     "bin-day": binday, "tag-game": tag, "sky-hop-party": skyhop, "island-kart-rush": island,
-    "kart-circuit": circuit, "money-game": money, "space-city-racing": spacecity, "mimi-51": mimi51,
+    "kart-circuit": circuit, "money-game": money, "mimi-51": mimi51,
     "mimi-100": mimi100, "mimi-200": mimi200, "open-road-city": openroad, "hypercar": hypercar,
     "blockcraft": blockcraft, "phone-drop-lab": phonedrop, "phone-tycoon": phonetycoon,
     "sports-arena": sports, "apex-rush": apex, "crossfire-arena": crossfire,
@@ -2270,7 +2183,7 @@ def stage(name):
     w = bpy.data.worlds.new("w")
     w.use_nodes = True
     bg = w.node_tree.nodes.get("Background") or w.node_tree.nodes.new("ShaderNodeBackground")
-    dark = name in ("space-city-racing", "apex-rush")
+    dark = name == "apex-rush"
     bg.inputs[0].default_value = (0.62, 0.72, 1.0, 1) if not dark else (0.35, 0.3, 0.7, 1)
     bg.inputs[1].default_value = 0.55 if not dark else 0.4
     sc.world = w
