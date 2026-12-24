@@ -30,7 +30,7 @@ header p { grid-column: 1; font-size: clamp(17px, 1.5vw, 21px); max-width: 44ch;
 .words strong { font-size: clamp(28px, 3vw, 46px); }
 .words > span { font-size: 18px; line-height: 1.35; font-weight: 650; }
 .go { display: inline-flex; align-items: center; gap: 10px; min-height: 58px; margin: 10px 0 4px; padding: 0 30px 0 22px; border-radius: 18px; background: var(--k); color: var(--c); font-size: 21px; transition: transform .25s var(--spring); }
-.go svg { width: 24px; height: 24px; }
+.go svg { width: 24px; height: 24px; flex: none; }
 .panel:hover .go { transform: scale(1.06); }
 
 .block { padding: clamp(44px, 6vw, 88px) var(--gut); }
