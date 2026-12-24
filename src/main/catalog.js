@@ -21,6 +21,15 @@ module.exports = [
     inside: 'games/cleared-to-land/index.html',
   },
   {
+    id: 'low-orbit', title: 'Low Orbit', by: 'owen', kind: 'app', genre: 'Driving',
+    color: '#141E3E', accent: '#FF7A1F', fx: 'stars',
+    tagline: '110 km of wet neon streets, a ringed planet and 50 jumps.',
+    about: 'Drive a supercar through a city in space at night, with real ray tracing: the shops, signs and lamps all shine in the wet road and on your paint. Turn off anywhere you like, from the towers of Downtown to the hills of The Heights, or find the ramps and fly. There\'s a map so you never get lost, and a benchmark that tells you how well your computer handles ray tracing.',
+    controls: [['Drive', 'WASD or triggers and left stick'], ['Slide', 'Space or A'], ['Back to the road', 'R or Y'], ['Pause and map', 'Esc or Start']],
+    find: { exe: ['OwenCarGame.exe'], prefer: 'low orbit' },
+    get: { repo: `${GH}/owens-game-hub`, tag: 'game-downloads', asset: /^Low-Orbit-Windows\.zip$/ },
+  },
+  {
     id: 'traffic', title: 'Traffic', by: 'owen', kind: 'python', genre: 'Driving',
     color: '#FF8A3D', accent: '#2B2F3A', fx: 'dashes',
     tagline: 'Merge onto the highway, weave through the jam, take the right exit.',

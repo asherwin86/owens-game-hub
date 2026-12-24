@@ -33,6 +33,7 @@ W, H = 1600, 1200    # the hub shows these up to about 1150 wide, and twice that
 TAU = math.tau
 CARS = "E:/traffic/assets/"
 HCARS = "E:/bigest highway/assets/models/"
+LOW_ORBIT = "E:/owen-car-game/Art/Exports/"
 
 # ---------------------------------------------------------------- helpers
 _mats = {}
@@ -2121,6 +2122,172 @@ def airfield():
     meadow(lambda x, y: (y < -1.82 or -0.6 < y < -0.06 and abs(x - 1.55) > 0.3 and x > -0.8 or x < -1.25 and -0.25 < y < 1.0 or y > 1.05 and 1.15 < x), 120, 12, green="#6DB65B")
 
 
+def space_car(paint):
+    """The car from Low Orbit itself, made toy size. Returns it, its body and its wheels."""
+    looks = {"Paint": mat(paint, 0.22, 0.35, coat=1.0), "Glass": mat("#0B0E16", 0.05, 0.0, coat=1.0), "Carbon": mat("#1B1D24", 0.4, 0.2), "Black": mat("#0A0B0E", 0.6), "HeadLight": mat("#EAF4FF", emit=9),
+             "TailLight": mat("#FF2A1A", emit=7), "Tyre": mat("#15161A", 0.8), "Rim": mat("#C9CED8", 0.25, 0.9), "Brake": mat("#8B93A3", 0.35, 0.8), "Caliper": mat("#FFB01F", 0.4)}
+
+    def bring(name, parent):
+        bpy.ops.object.select_all(action="DESELECT")
+        bpy.ops.import_scene.fbx(filepath=LOW_ORBIT + name + ".fbx")
+        o = [x for x in bpy.context.selected_objects if x.type == "MESH"][0]
+        o.data.transform(o.matrix_world)
+        o.matrix_world.identity()
+        o.parent = parent
+        for slot in o.material_slots:
+            slot.material = looks[slot.material.name.split(".")[0]]
+        return o
+    car, lift = empty(), empty()
+    lift.parent = car
+    bring("SM_Car_Body", lift)
+    wheels, first = [], None
+    for x, y, r in ((1.36, 0.835, 0.345), (1.36, -0.835, 0.345), (-1.32, 0.825, 0.36), (-1.32, -0.825, 0.36)):
+        hub = empty((x, y, r), car)
+        hub.scale = (r / 0.35,) * 3
+        hub.rotation_euler.z = 0 if y > 0 else math.pi
+        if first is None:
+            first = w = bring("SM_Car_Wheel", hub)
+        else:
+            w = first.copy()
+            bpy.context.scene.collection.objects.link(w)
+            w.parent = hub
+        wheels.append((w, 1 if y > 0 else -1))
+    return car, lift, wheels
+
+
+def loworbit():
+    base("#1B2238", side="#0C1122")
+    Y = -0.62                                                  # the road: dark, wet and shiny
+    box((4.6, 1.56, 0.05), (0, Y, 0.015), mat("#14161D", 0.09, 0.0, coat=1.0), 0)
+    box((4.6, 0.05, 0.10), (0, Y - 0.80, 0.05), mat("#22D3FF", emit=5), 0)
+    box((4.6, 0.05, 0.10), (0, Y + 0.80, 0.05), mat("#22D3FF", emit=5), 0)
+    for x in (-2.0, 0.35, 0.95, 1.55, 2.1):
+        box((0.3, 0.035, 0.008), (x, Y, 0.043), "#E9EDF5", 0)
+    X0, X1, HI, C = -1.35, -0.5, 0.33, 1.6                      # the ramp
+    n, half = 24, 0.62
+    v = [(lerp(X0, X1, i / n), Y + s * half, z) for i in range(n + 1) for s in (-1, 1) for z in (0.04, 0.045 + HI * (i / n) ** C)]
+    f = []
+    for i in range(n):
+        a, b = 4 * i, 4 * i + 4
+        f += [(a + 1, b + 1, b + 3, a + 3), (a, b, b + 1, a + 1), (a + 2, a + 3, b + 3, b + 2)]
+    f.append((4 * n, 4 * n + 2, 4 * n + 3, 4 * n + 1))
+    me = bpy.data.meshes.new("ramp")
+    me.from_pydata(v, [], f)
+    o = bpy.data.objects.new("ramp", me)
+    bpy.context.scene.collection.objects.link(o)
+    finish(o, mat("#242936", 0.3))
+    up = lambda x: 0.045 + (HI * max(0.0, (x - X0) / (X1 - X0)) ** C if x < X1 else 0)
+    v, f = [], []
+    for i in range(5):                                         # orange arrows painted on it, glowing
+        for s in (-1, 1):
+            at = len(v)
+            for k in range(9):
+                x, y = X0 + 0.17 + i * 0.155 - 0.15 * k / 8, Y + s * 0.56 * k / 8
+                v += [(x - 0.05, y, up(max(X0, x - 0.05)) + 0.006), (x, y, up(max(X0, x)) + 0.006)]
+            f += [(at + 2 * k, at + 2 * k + 1, at + 2 * k + 3, at + 2 * k + 2) for k in range(8)]
+    me = bpy.data.meshes.new("arrows")
+    me.from_pydata(v, [], f)
+    o = bpy.data.objects.new("arrows", me)
+    bpy.context.scene.collection.objects.link(o)
+    finish(o, mat("#FF7A1F", emit=5))
+    box((0.03, 1.2, 0.05), (X1 + 0.012, Y, 0.045 + HI - 0.05), mat("#FF7A1F", emit=9), 0)
+    cols = ("#FF4FB0", "#37E08A", "#9B5CFF", "#22D3FF", "#FFD23F", "#FF6A3D")
+    rnd = random.Random(12)
+    box((4.6, 0.32, 0.05), (0, 0.34, 0.02), "#39435F", 0)
+    for i in range(6):                                         # shops with full, bright shelves
+        x = -1.92 + i * 0.77
+        box((0.73, 0.55, 0.52), (x, 0.80, 0.28), "#1A2036", 0.02)
+        box((0.64, 0.02, 0.36), (x, 0.522, 0.24), mat(shade(cols[i], -0.45), emit=1.5), 0)
+        for r in range(3):
+            for k in range(6):
+                if rnd.random() < 0.85:
+                    box((0.07, 0.02, rnd.uniform(0.04, 0.075)), (x - 0.25 + k * 0.1, 0.508, 0.11 + r * 0.115), mat(rnd.choice(cols), emit=3.2), 0)
+        box((0.75, 0.03, 0.035), (x, 0.515, 0.475), mat(cols[(i + 2) % 6], emit=8), 0)
+    for x, y, w, h, g in ((-1.95, 1.55, 0.62, 1.55, "#FFD9A0"), (-1.15, 1.75, 0.66, 1.05, "#A9DCFF"), (0.65, 1.70, 0.6, 1.25, "#FFC46B"), (1.35, 1.55, 0.58, 2.0, "#BFE3FF"), (2.0, 1.75, 0.5, 1.35, "#FFB3DC")):
+        tower(x, y, w, h, "#232B45", g, em=1.5)
+        box((w + 0.03, w + 0.03, 0.03), (x, y, h - 0.06), mat(cols[int(h * 10) % 6], emit=6), 0)
+    for x in (-1.7, -0.55, 0.6, 1.75):                         # pavement in front, with trees in glowing pots
+        tree((x, -1.86, 0.0), 0.62, "#2F9E63")
+        cyl(0.17, 0.05, (x, -1.86, 0.03), mat("#37E08A", emit=3), 0, v=40)
+    planet = empty((-0.55, 1.95, 2.55))
+    sph = ball(0.74, (0, 0, 0), "#FFFFFF", planet)
+    m = bpy.data.materials.new("planet")
+    m.use_nodes = True
+    nt, L = m.node_tree, m.node_tree.links
+    co, sep, noise, add, ramp, mul = (nt.nodes.new("ShaderNode" + k) for k in ("TexCoord", "SeparateXYZ", "TexNoise", "Math", "ValToRGB", "Math"))
+    noise.inputs["Scale"].default_value, noise.inputs["Detail"].default_value = 3.0, 5.0
+    mul.operation, mul.inputs[1].default_value = "MULTIPLY", 0.11
+    L.new(co.outputs["Object"], sep.inputs[0]); L.new(co.outputs["Object"], noise.inputs["Vector"])
+    L.new(noise.outputs[0], mul.inputs[0]); L.new(sep.outputs["Z"], add.inputs[0]); L.new(mul.outputs[0], add.inputs[1])
+    half_way = nt.nodes.new("ShaderNodeMapRange")
+    half_way.inputs[1].default_value, half_way.inputs[2].default_value = -0.70, 0.80
+    L.new(add.outputs[0], half_way.inputs[0]); L.new(half_way.outputs[0], ramp.inputs[0])
+    bands = ["#E9B982", "#D98A4E", "#F2D2A2", "#3F9DB8", "#F0C68C", "#C9683A", "#F5DDB4", "#4FB3C6", "#E3A868", "#F2CF9C"]
+    while len(ramp.color_ramp.elements) < len(bands):
+        ramp.color_ramp.elements.new(0.5)
+    for i, e in enumerate(ramp.color_ramp.elements):
+        e.position, e.color = i / (len(bands) - 1), (*[lin(int(bands[i][k:k + 2], 16) / 255) for k in (1, 3, 5)], 1)
+    b = nt.nodes["Principled BSDF"]
+    L.new(ramp.outputs[0], b.inputs["Base Color"]); L.new(ramp.outputs[0], b.inputs["Emission Color"])
+    b.inputs["Emission Strength"].default_value, b.inputs["Roughness"].default_value = 0.28, 0.6
+    sph.data.materials.clear()
+    sph.data.materials.append(m)
+    for r0, r1, c in ((0.94, 1.06, "#CDB99A"), (1.09, 1.24, "#EADCC2"), (1.27, 1.33, "#A8977C"), (1.36, 1.47, "#D8C6A6")):
+        q = flat_ring(r0, r1, 0, mat(c, 0.6, emit=0.35))
+        q.parent = planet
+    planet.scale = (0.86,) * 3
+    ANIM.append(lambda t: (setattr(planet, "location", (-0.62, 1.95, 2.24 + 0.05 * math.sin(TAU * t))), setattr(planet, "rotation_euler", (0.42 + 0.03 * math.sin(TAU * t + 1), 0.30 + 0.03 * math.sin(TAU * t), 0))))
+    K, LAND, AIR = 0.285, 1.18, 0.60
+    cars = [(*space_car(c), ph) for c, ph in (("#FF4A14", 0.0), ("#1F86FF", 0.5))]
+    sp = [(rnd.uniform(-0.45, 0.35), rnd.uniform(-0.24, 0.24), rnd.uniform(0.25, 0.9), rnd.uniform(-0.5, 0.5), rnd.uniform(0.3, 1.0), rnd.uniform(0.55, 1.0)) for _ in range(30)]
+    sparks = [[box((0.085, 0.012, 0.012), (0, 0, -9), mat("#FFC04A", emit=22), 0) for _ in sp] for _ in cars]
+
+    def height(x):
+        if x < X1:
+            return up(x) - 0.045, 0.0
+        if x < LAND:
+            p = (x - X1) / (LAND - X1)
+            return HI * (1 - p) + 4 * AIR * p * (1 - p), 1.0
+        return 0.0, 0.0
+
+    def go(t):
+        jolt = 0.0
+        for (car, lift, wheels, ph), bits in zip(cars, sparks):
+            u = (t + ph) % 1
+            x = lerp(-2.75, 2.75, u)
+            z, flying = height(x)
+            if flying:
+                p = (x - X1) / (LAND - X1)
+                nose = lerp(0.40, -0.20, ease(p))
+            else:
+                zf, zr = (height(x + d)[0] if x + d < X1 else z for d in (0.36, -0.36))
+                nose = math.atan2(zf - zr, 0.72) if x < X1 else 0.0
+                z = (zf + zr) / 2 if x < X1 else z
+            since = (x - LAND) / 5.5                           # how long ago it landed, as a part of the loop
+            thud = math.exp(-since / 0.035) if since >= 0 else 0.0
+            car.location, car.rotation_euler = (x, Y, 0.045 + z), (0, -nose, 0)
+            k = max(0.001, min(1, ease(min(1, u * 9)), ease(min(1, (1 - u) * 9)))) * K
+            car.scale = (k, k, k)
+            lift.location.z = -0.16 * thud * math.cos(since * 95) + (0.05 if flying else 0)
+            lift.rotation_euler.y = 0.05 * thud * math.sin(since * 95)
+            for w, s in wheels:
+                w.rotation_euler.y = s * TAU * 14 * t
+            jolt += thud * math.sin(since * 190)
+            for o, (dx, dy, vz, vy, vx, life) in zip(bits, sp):
+                a = since / (0.115 * life)
+                if not 0 <= a < 1:
+                    o.location = (0, 0, -9)
+                    continue
+                o.location = (LAND + dx + vx * a * 0.9, Y + dy + vy * a * 0.6, 0.06 + vz * 1.5 * a * (1 - a))
+                o.rotation_euler = (0, -math.atan2(vz * (1 - 2 * a), vx), math.atan2(vy, vx))
+                o.scale = (1 - a * 0.7, 1 - a, 1 - a)
+        cam = bpy.context.scene.camera                         # the whole picture shakes when one lands, like in the game
+        cam.location.z += 0.085 * jolt
+        cam.rotation_euler.y += 0.010 * jolt
+        cam.rotation_euler.x += 0.004 * jolt
+    ANIM.append(go)
+
+
 def hubicon():
     """The app icon (only rendered when asked for: --only hub-icon --still)."""
     box((4.5, 4.5, 0.75), (0, 0, -0.38), "#FF7A2B", 0.3)
@@ -2141,7 +2308,7 @@ WORLDS = {
     "kart-circuit": circuit, "money-game": money, "mimi-51": mimi51,
     "mimi-100": mimi100, "mimi-200": mimi200, "open-road-city": openroad, "hypercar": hypercar,
     "blockcraft": blockcraft, "phone-drop-lab": phonedrop, "phone-tycoon": phonetycoon,
-    "sports-arena": sports, "apex-rush": apex, "crossfire-arena": crossfire,
+    "low-orbit": loworbit, "sports-arena": sports, "apex-rush": apex, "crossfire-arena": crossfire,
     "cleared-to-land": airfield,
     "hub-icon": hubicon,
 }
@@ -2183,7 +2350,7 @@ def stage(name):
     w = bpy.data.worlds.new("w")
     w.use_nodes = True
     bg = w.node_tree.nodes.get("Background") or w.node_tree.nodes.new("ShaderNodeBackground")
-    dark = name == "apex-rush"
+    dark = name in ("apex-rush", "low-orbit")
     bg.inputs[0].default_value = (0.62, 0.72, 1.0, 1) if not dark else (0.35, 0.3, 0.7, 1)
     bg.inputs[1].default_value = 0.55 if not dark else 0.4
     sc.world = w

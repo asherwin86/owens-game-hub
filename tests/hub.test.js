@@ -176,10 +176,10 @@ test('installs a missing game from GitHub, then finds it', async (t) => {
 
 test('games in the shared downloads release are looked up there', async (t) => {
   const asked = [];
-  const names = ['Traffic-Windows.zip', 'Cash-Grab-Getaway-Windows.zip', 'Island-Kart-Rush-Web.zip'];
+  const names = ['Traffic-Windows.zip', 'Cash-Grab-Getaway-Windows.zip', 'Island-Kart-Rush-Web.zip', 'Low-Orbit-Windows.zip'];
   t.mock.method(global, 'fetch', async (url) => { asked.push(url); return Response.json({ tag_name: 'game-downloads', assets: names.map((name) => ({ name, size: 1, browser_download_url: 'https://github.com/x/' + name })) }); });
   const got = [];
-  for (const id of ['traffic', 'cash-grab-getaway', 'island-kart-rush']) got.push((await lookup(G(id))).name);
+  for (const id of ['traffic', 'cash-grab-getaway', 'island-kart-rush', 'low-orbit']) got.push((await lookup(G(id))).name);
   assert.deepStrictEqual(got, names);
   assert.ok(asked.every((u) => u.endsWith('/owens-game-hub/releases/tags/game-downloads')));
   assert.ok(games.every((g) => g.kind === 'roblox' || g.get || g.inside), 'every PC game has a download');
