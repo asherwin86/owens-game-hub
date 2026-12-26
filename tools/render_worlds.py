@@ -16,7 +16,7 @@ import sys
 
 import bmesh
 import bpy
-from mathutils import Quaternion, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 ARGS = sys.argv[sys.argv.index("--") + 1:]
 
@@ -34,6 +34,7 @@ TAU = math.tau
 CARS = "E:/traffic/assets/"
 HCARS = "E:/bigest highway/assets/models/"
 LOW_ORBIT = "E:/owen-car-game/Art/Exports/"
+PC_SHOP = "E:/owen-pc-shop-game/Art/"
 
 # ---------------------------------------------------------------- helpers
 _mats = {}
@@ -2288,6 +2289,445 @@ def loworbit():
     ANIM.append(go)
 
 
+def through(ctrl, n):
+    """n points along a smooth line that goes through every point of ctrl."""
+    c = [Vector(p) for p in ctrl]
+    c = [2 * c[0] - c[1]] + c + [2 * c[-1] - c[-2]]
+    out = []
+    for i in range(n):
+        x = i / (n - 1) * (len(c) - 3)
+        k = min(int(x), len(c) - 4)
+        u, (a, b, d, e) = x - k, c[k:k + 4]
+        out.append(0.5 * (2 * b + (d - a) * u + (2 * a - 5 * b + 4 * d - e) * u * u + (3 * b - 3 * d + e - a) * u ** 3))
+    return out
+
+
+def tube(r, m, n=40, parent=None):
+    """A bendy cable. Returns bend(points, fat): fat(0..1) makes it thicker along the way."""
+    cu = bpy.data.curves.new("tube", "CURVE")
+    cu.dimensions, cu.bevel_depth, cu.bevel_resolution, cu.use_fill_caps = "3D", r, 7, True
+    sp = cu.splines.new("POLY")
+    sp.points.add(n - 1)
+    sp.use_smooth = True
+    o = bpy.data.objects.new("tube", cu)
+    bpy.context.scene.collection.objects.link(o)
+    cu.materials.append(mat(m) if isinstance(m, str) else m)
+    o.parent = parent
+
+    def bend(ctrl, fat=lambda s: 1.0):
+        sp.points.foreach_set("co", [v for p in through(ctrl, n) for v in (*p, 1)])
+        sp.points.foreach_set("radius", [fat(i / (n - 1)) for i in range(n)])
+        cu.update_tag()
+        return o
+    return bend
+
+
+def shop_parts(names):
+    """The PC parts from Loose Cable itself. put(mesh, product, at, turn, parent, Slot=material) works in the game's own centimetres."""
+    import json
+    sys.path.insert(0, PC_SHOP)
+    import looks
+    by = {p["id"]: p for p in json.load(open(PC_SHOP + "products.json", encoding="utf-8"))["products"]}
+    kinds, made = {}, {}
+    for f in ("Parts/parts.blend", "Shop/shop.blend"):
+        with bpy.data.libraries.load(PC_SHOP + "Exports/" + f) as (there, here):
+            here.objects = [n for n in there.objects if n[3:] in names]
+        kinds.update({o.name[3:]: o for o in here.objects})
+
+    def surface(look, key):
+        if key in made:
+            return made[key]
+        m = made[key] = bpy.data.materials.new(key)
+        m.use_nodes = True
+        t = m.node_tree
+        b, L = t.nodes["Principled BSDF"], t.links
+        b.inputs["Roughness"].default_value, b.inputs["Metallic"].default_value = look.get("Rough", 0.4), look.get("Metal", 0)
+        b.inputs["Base Color"].default_value = (*look.get("Colour", (0.13, 0.058, 0.03) if look.get("Surface") else (0.008, 0.008, 0.009)), 1)
+        pic = look.get("Picture") or ("PcbBoard" if look.get("Board") else None)
+        if pic:
+            i = t.nodes.new("ShaderNodeTexImage")
+            i.image = bpy.data.images.load(PC_SHOP + "Exports/Pictures/%s.png" % pic, check_existing=True)
+            if look.get("Board"):                              # the board's picture says where the tracks, the gold and the ink go
+                i.image.colorspace_settings.name = "Non-Color"
+                sep = t.nodes.new("ShaderNodeSeparateColor")
+                L.new(i.outputs["Color"], sep.inputs[0])
+                last = None
+                for ch, c in ((0, look["Track"]), (2, (0.9, 0.62, 0.3)), (1, look["Ink"])):
+                    x = t.nodes.new("ShaderNodeMix")
+                    x.data_type = "RGBA"
+                    L.new(sep.outputs[ch], x.inputs["Factor"])
+                    if last:
+                        L.new(last, x.inputs[6])
+                    else:
+                        x.inputs[6].default_value = (*look["Mask"], 1)
+                    x.inputs[7].default_value = (*c, 1)
+                    last = x.outputs[2]
+                L.new(last, b.inputs["Base Color"])
+            else:
+                L.new(i.outputs["Color"], b.inputs["Base Color"])
+                if look.get("Masked"):
+                    L.new(i.outputs["Alpha"], b.inputs["Alpha"])
+        return m
+
+    def put(mesh, product=None, at=(0, 0, 0), turn=0.0, parent=None, **own):
+        o = kinds[mesh].copy()
+        bpy.context.scene.collection.objects.link(o)
+        o.hide_render = False
+        skin = looks.skin(by[product]) if product else {}
+        for slot in o.material_slots:
+            n = slot.material.name.split(".")[0]
+            slot.link = "OBJECT"
+            slot.material = own.get(n) or surface(skin.get(n) or looks.PARTS.get(n) or looks.SHOP[n], n + (product if n in skin else ""))
+        o.parent = parent
+        o.location, o.rotation_euler = (at[0] / 100, -at[1] / 100, at[2] / 100), (0, 0, -turn)
+        return o
+    return put
+
+
+def loosecable():
+    """A loose plug with a mind of its own. It pops out and the PC dies; it flops, looks round, dives back in, and everything lights up."""
+    px = Vector((0.566, -0.824, 0))                            # towards you, along the ground
+    rt = Vector((0.824, 0.566, 0))                             # to the right, as you see it
+    up, down = Vector((0, 0, 1)), Vector((0, 0, -1))
+    rnd = random.Random(5)
+    # ---- a corner of the shop's workbench, drawers and all
+    woods = ("#D9A265", "#CF9557", "#DDAA70", "#C98D50", "#D59C5E", "#E0AF78", "#CC9254")
+    for i, c in enumerate(woods):
+        box((4.6, 4.6 / 7 - 0.012, 0.2), (0, -2.3 + 4.6 / 7 * (i + 0.5), -0.1), mat(c, 0.42, coat=0.35), 0.03)
+    teal = mat("#17877F", 0.4, coat=0.5)
+    box((4.42, 4.42, 0.44), (0, 0, -0.42), "#23303A", 0.05)
+    for sx in (-1.1, 1.1):
+        for z in (-0.32, -0.53):
+            for at, size, bar in (((sx, -2.215, z), (2.1, 0.05, 0.185), (1, 0)), ((2.215, sx, z), (0.05, 2.1, 0.185), (0, 1))):
+                box(size, at, teal, 0.02)
+                out = Vector((0, -0.07, 0)) if bar[0] else Vector((0.07, 0, 0))
+                cyl(0.018, 0.75, Vector(at) + out + Vector((0, 0, 0.035)), mat("#D8DCE2", 0.2, 0.9), 0.005, rot=(0, math.pi / 2, 0) if bar[0] else (math.pi / 2, 0, 0), v=20)
+                box((0.26, 0.012, 0.075) if bar[0] else (0.012, 0.26, 0.075), Vector(at) + out * 0.42 + Vector((0, 0, -0.045)), "#F6EFDF", 0.004)
+    box((4.1, 2.42, 0.024), (0, -0.94, 0.012), mat("#13635F", 0.7, coat=0.05), 0.012)
+    line = mat("#4FB3A8", 0.7, coat=0)
+    for i in range(9):
+        box((0.012, 2.26, 0.004), (-1.92 + i * 0.48, -0.94, 0.025), line, 0)
+    for i in range(5):
+        box((3.94, 0.012, 0.004), (0, -2.04 + i * 0.55, 0.025), line, 0)
+    # ---- the wall: a rack of little drawers and a pegboard with tools
+    box((4.5, 0.12, 2.3), (0, 2.18, 1.15), mat("#F0803A", 0.75, coat=0.05), 0.03)
+    box((4.6, 0.2, 0.1), (0, 2.17, 2.33), "#B97C45", 0.03)
+    box((2.62, 0.05, 1.2), (0.83, 2.10, 1.62), mat("#F4EAD3", 0.7, coat=0.05), 0.02)
+    for a, b, w, h in ((0.83, 2.23, 2.7, 0.07), (0.83, 1.01, 2.7, 0.07), (-0.5, 1.62, 0.07, 1.2), (2.16, 1.62, 0.07, 1.2)):
+        box((w, 0.07, h), (a, 2.085, b), "#B97C45", 0.015)
+    hole = cyl(0.014, 0.01, (0, 0, 0), "#7A6A52", 0, rot=(math.pi / 2, 0, 0), v=12)
+    for i in range(18):
+        for j in range(8):
+            o = hole.copy()
+            bpy.context.scene.collection.objects.link(o)
+            o.location = (-0.37 + i * 0.141, 2.073, 1.13 + j * 0.141)
+    hole.hide_render = True
+    box((1.42, 0.2, 1.12), (-1.36, 2.05, 1.62), "#23262E", 0.03)
+    cols = ("#FF6A1A", "#12A096", "#FFC22E", "#F3EAD6")
+    for i in range(4):
+        for j in range(4):
+            x, z = -1.86 + i * 0.334, 1.22 + j * 0.267
+            box((0.305, 0.08, 0.235), (x, 1.935, z), mat(cols[(i * 3 + j) % 4], 0.3, coat=0.6), 0.02)
+            box((0.17, 0.01, 0.07), (x, 1.892, z + 0.04), "#FFFDF5", 0.002)
+            ball(0.022, (x, 1.885, z - 0.06), "#23262E")
+    steel = mat("#C9CED8", 0.22, 0.9)
+    for x, c in ((-0.18, "#FF6A1A"), (0.08, "#12A096"), (0.34, "#E2382F")):
+        cyl(0.062, 0.32, (x, 1.99, 1.95), mat(c, 0.3, coat=0.7), 0.03, v=32)
+        cyl(0.067, 0.04, (x, 1.99, 1.83), "#23262E", 0.01, v=32)
+        cyl(0.021, 0.42, (x, 1.99, 1.60), steel, 0.004, v=20)
+    for k, (x, z, r, c) in enumerate(((0.82, 1.72, 0.25, "#FF6A1A"), (1.36, 1.76, 0.22, "#12A096"), (1.86, 1.70, 0.24, "#2B2F3A"))):
+        for i in range(3):
+            ring(r - 0.012 * i, 0.03, (x + 0.01 * i, 2.03 - 0.035 * i, z - 0.012 * i), mat(c, 0.45), rot=(math.pi / 2 + 0.05 * (i - 1), 0.06 * i, 0))
+        cyl(0.02, 0.2, (x, 1.98, z + r), steel, 0.004, rot=(math.pi / 2, 0, 0), v=16)
+    # ---- the PC, made of the game's own parts, on its turntable
+    put = shop_parts(("Case", "Front_Mesh", "Board", "Cpu", "Cooler_B", "Ram_C", "Gpu_L", "Psu", "Ssd", "Fan120", "Rotor120", "Button", "Plug24", "Plug8", "PlugData", "Mug", "Ram_B"))
+    PC = Vector((-0.38, 0.80, 0.0))
+    cyl(1.10, 0.06, (PC.x, PC.y, 0.03), "#23262E", 0.02, v=96)
+    cyl(1.16, 0.05, (PC.x, PC.y, 0.085), mat("#F4EAD3", 0.35, coat=0.4), 0.02, v=96)
+    pc = empty((PC.x, PC.y, 0.11))
+    pc.rotation_euler.z = math.radians(101)
+    pc.scale = (4.3,) * 3
+    lights = []
+
+    def rgb(ph, power=9.0):
+        """A light of its own, so the colours can run round the PC."""
+        m = bpy.data.materials.new("rgb")
+        m.use_nodes = True
+        b = m.node_tree.nodes["Principled BSDF"]
+        b.inputs["Base Color"].default_value = (0.05, 0.05, 0.06, 1)
+        lights.append((b, ph, power))
+        return m
+    shell, dark = mat("#F7F4EC", 0.32, coat=0.5), mat("#2A2D36", 0.5, 0.1)
+    put("Case", parent=pc, CaseSteel=shell, CaseInside=dark, CaseGlow=rgb(0.0, 22))
+    put("Front_Mesh", parent=pc, Front=shell, CaseSteel=shell)
+    put("Psu", "heartwood850", (0, -21.5, 1.8), parent=pc)
+    put("Board", "foundation", (6.9, -8.3, 28.6), parent=pc)
+    put("Cooler_B", "canopy", (6.14, -9.8, 36.6), parent=pc, Glow=rgb(0.15, 16))
+    put("Ram_C", "lantern32", (6.45, -3.3, 36.1), parent=pc, Glow=rgb(0.35, 18))
+    put("Ram_C", "lantern32", (6.45, -1.4, 36.1), parent=pc, Glow=rgb(0.42, 18))
+    put("Gpu_L", "quasar9", (6.3, -21.0, 26.0), parent=pc, Glow=rgb(0.55, 18))
+    put("Ssd", "firefly500", (7.4, 3.2, 12.0), parent=pc)
+    put("Button", None, (-10.5, 20, 41.2), parent=pc, Glow=rgb(0.0))
+    rotors = []
+    for at, turn, ph in (((0, 16.0, 34.4), math.pi / 2, 0.62), ((0, 16.0, 13.4), math.pi / 2, 0.82), ((-3.6, -20.3, 37.0), math.pi / 2, 0.25), ((-1.46, -9.8, 36.6), 0, 0.15)):
+        if turn:
+            put("Fan120", None, at, turn, pc, Glow=rgb(ph, 18))
+        rotors.append(put("Rotor120", "canopy", at, turn, pc, Blade=mat("#E9EDF5", 0.35)))
+    put("Plug24", None, (5.65, 2.6, 34.1), parent=pc)
+    put("Plug8", None, (5.65, -15.8, 43.0), parent=pc)
+    for pts, r, c in (([(7.7, 6.6, 34.0), (3.6, 6.6, 34.0), (1.9, 4.6, 34.1), (4.9, 2.6, 34.1)], 0.0105, "#FF6A1A"), ([(7.7, -15.8, 45.3), (4.0, -15.8, 45.6), (2.4, -15.8, 44.2), (5.0, -15.8, 43.0)], 0.0085, "#FF6A1A"),
+                      ([(7.7, 6.6, 20.2), (1.0, 6.4, 18.6), (-6.2, 3.0, 18.2), (-8.6, -3.8, 21.4), (-6.2, -7.0, 24.6)], 0.0085, "#12A096"), ([(6.3, 5.9, 24.1), (4.9, 8.0, 21.6), (4.0, 5.0, 17.6), (6.6, 2.4, 13.6)], 0.006, "#E2382F")):
+        tube(r, mat(c, 0.55), 30, pc)([(x / 100, -y / 100, z / 100) for x, y, z in pts])
+    for z, ph in ((0.344, 0.62), (0.134, 0.82)):                # the front fans shine through the mesh
+        for rad, wide in ((0.056, 0.0055), (0.030, 0.0035)):
+            ring(rad, wide, (0, -0.2345, z), rgb(ph + rad * 3, 10), pc, (math.pi / 2, 0, 0))
+    for i in range(30):
+        a = TAU * i / 30
+        ball(0.036, (PC.x + 1.17 * math.cos(a), PC.y + 1.17 * math.sin(a), 0.075), rgb(-i / 30 * 2, 7))
+    inside = bpy.data.lights.new("in", "POINT")
+    inside.shadow_soft_size = 0.12
+    o = bpy.data.objects.new("in", inside)
+    bpy.context.scene.collection.objects.link(o)
+    o.parent, o.location = pc, (-0.045, -0.06, 0.30)
+    # ---- the monitor, with a face
+    scr = empty((1.52, 0.98, 0.0))
+    scr.rotation_euler.z = math.atan2(px.y, px.x) + math.pi / 2 - 0.10
+    cyl(0.30, 0.04, (0, 0.05, 0.03), "#23262E", 0.015, scr)
+    box((0.09, 0.06, 0.42), (0, 0.09, 0.24), "#23262E", 0.02, scr)
+    box((1.26, 0.09, 0.82), (0, 0.02, 0.86), "#23262E", 0.05, scr)
+    shown = bpy.data.materials.new("screen")
+    shown.use_nodes = True
+    glass = shown.node_tree.nodes["Principled BSDF"]
+    glass.inputs["Roughness"].default_value = 0.2
+    glass.inputs["Base Color"].default_value = (0.012, 0.015, 0.02, 1)
+    box((1.14, 0.02, 0.70), (0, -0.03, 0.86), shown, 0.02, scr)
+    glad, sad = empty((0, -0.05, 0.86), scr), empty((0, -0.05, 0.86), scr)
+
+    def arc(cx, cz, r, a0, a1, w, m, parent):
+        tube(w, m, 24, parent)([(cx + r * math.cos(math.radians(lerp(a0, a1, i / 8))), 0, cz + r * math.sin(math.radians(lerp(a0, a1, i / 8)))) for i in range(9)])
+    ink = mat("#FFFDF0", emit=6)
+    for s in (-1, 1):
+        arc(s * 0.27, 0.05, 0.10, 20, 160, 0.030, ink, glad)
+    arc(0, 0.02, 0.21, 205, 335, 0.032, ink, glad)
+    dim = mat("#5E6F7C", emit=0.5)
+    for s in (-1, 1):
+        for a in (-1, 1):
+            box((0.17, 0.02, 0.032), (s * 0.27, 0, 0.09), dim, 0.008, sad, (0, a * math.pi / 4, 0))
+    arc(0, -0.27, 0.13, 35, 145, 0.018, dim, sad)
+    # ---- the power strip, with the monitor's plug in it already
+    st = empty((1.04, -1.22, 0.024))
+    st.rotation_euler.z = math.atan2(rt.y, rt.x)
+    box((2.0, 0.70, 0.30), (0, 0, 0.15), mat("#2B2F3A", 0.35, coat=0.6), 0.09, st)
+    for x in (-0.58, 0.06):
+        cyl(0.27, 0.03, (x, 0, 0.30), mat("#F4EAD3", 0.4), 0.012, st)
+        for s in (-1, 1):
+            box((0.075, 0.17, 0.01), (x + s * 0.15, 0, 0.317), "#1A1C22", 0.002, st)
+    box((0.36, 0.30, 0.34), (0.06, 0, 0.48), mat("#3B4150", 0.4), 0.09, st)
+    rock = rgb(0.0, 0)
+    box((0.26, 0.36, 0.08), (0.68, 0, 0.32), rock, 0.03, st, (0, 0.14, 0))
+    rock = rock.node_tree.nodes["Principled BSDF"]
+    w = lambda x, y, z: Vector((1.04, -1.22, 0.024)) + rt * x + Vector((-rt.y, rt.x, 0)) * y + up * z
+    tube(0.035, mat("#3B4150", 0.5), 50)([w(0.06, 0, 0.62), w(0.08, 0.10, 0.86), w(0.20, 0.46, 0.55), w(0.42, 0.78, 0.06), w(0.62, 1.15, 0.05), w(0.50, 1.62, 0.05), (1.52, 1.10, 0.06)])
+    # ---- a tin for the money, a mug, a spare stick of memory, some screws
+    tin = empty((1.93, -0.06, 0.024))
+    tin.rotation_euler.z = math.atan2(rt.y, rt.x) - 0.15
+    box((0.62, 0.42, 0.34), (0, 0, 0.17), mat("#E2382F", 0.3, 0.2, coat=0.8), 0.05, tin)
+    box((0.66, 0.46, 0.07), (0, 0, 0.35), mat("#C22A23", 0.3, 0.2, coat=0.8), 0.03, tin)
+    box((0.30, 0.05, 0.01), (0, 0, 0.387), "#1A1C22", 0, tin)
+    words("$", 0.27, (0, -0.215, 0.16), "#FFD23F", 0.01, tin)
+    mug = empty((1.88, -1.86, 0.024))
+    o = put("Mug", parent=mug)
+    o.scale, o.rotation_euler.z = (4.6,) * 3, 2.2
+    stick = empty((-1.02, -0.62, 0.05))
+    stick.rotation_euler.z = 0.5
+    o = put("Ram_B", "ledger16", parent=stick)
+    o.scale, o.rotation_euler.x = (4.3,) * 3, math.pi / 2
+    bits = [mug, stick]
+    for x, y in ((-1.42, -0.42), (-0.52, -0.42), (-0.30, -0.62), (0.32, -0.46), (0.02, -0.34)):
+        s = empty((x, y, 0.024))
+        cyl(0.045, 0.03, (0, 0, 0.03), steel, 0.012, s, v=24)
+        cyl(0.018, 0.09, (0.05, 0, 0.018), steel, 0.004, s, (0, math.pi / 2, 0), 12)
+        s.rotation_euler.z = rnd.uniform(0, TAU)
+        bits.append(s)
+    # ---- the star: an orange cable with a plug for a head
+    orange, cream, gold = mat("#FF6212", 0.36, coat=0.5), mat("#FFF5E1", 0.26, coat=0.7), mat("#FFC23C", 0.2, 0.9)
+    cable = tube(0.105, orange, 110)
+    head = empty()
+    head.rotation_mode = "QUATERNION"
+    cyl(0.112, 0.30, (0.08, 0, 0), orange, 0.01, head, (0, math.pi / 2, 0), 40, r2=0.175)
+    for i in range(3):
+        ring(0.135 + 0.016 * i, 0.026, (-0.005 + 0.075 * i, 0, 0), orange, head, (0, math.pi / 2, 0))
+    box((0.54, 0.68, 0.46), (0.47, 0, 0), cream, 0.17, head)
+    box((0.05, 0.52, 0.33), (0.735, 0, 0), "#E6D8BC", 0.02, head)
+    for s in (-1, 1):
+        box((0.25, 0.065, 0.16), (0.86, 0.15 * s, 0), gold, 0.018, head)
+    eyes = [(ball(0.175, (0.42, 0.178 * s, 0.225), mat("#FFFFFF", 0.08, coat=1.0), head), ball(0.088, (0, 0, -9), mat("#14161C", 0.06, coat=1.0)), Vector((0.42, 0.178 * s, 0.225))) for s in (-1, 1)]
+    grin = empty((0.60, 0, 0.232), head)
+    tube(0.018, "#3A2A22", 20, grin)([(0.075 * (1 - (i / 4 - 1) ** 2), 0.13 * (i / 4 - 1), 0) for i in range(9)])
+
+    def aim(nose, face):
+        x = Vector(nose).normalized()
+        z = Vector(face)
+        z = (z - x * z.dot(x)).normalized()
+        return Matrix((x, z.cross(x), z)).transposed().to_quaternion()
+    HOLE = w(-0.58, 0, 0.30 + 0.02 + 0.76)
+    # each pose: the cable on its way there, the plug, where its nose and its face point
+    IN = ([(-2.04, -0.28, 0.13), (-1.76, -1.20, 0.13), (-0.98, -1.76, 0.14), (-0.36, -1.76, 0.72), (0.10, -1.66, 1.52)], HOLE, aim(down, px))
+    POP = ([(-2.04, -0.28, 0.13), (-1.80, -1.14, 0.17), (-1.10, -1.60, 0.45), (-0.55, -1.52, 1.35), (0.02, -1.36, 2.15)], HOLE + Vector((0.10, 0.10, 1.10)), aim((0.35, -0.75, -0.35), (0.35, -0.3, 0.9)))
+    FLAT = ([(-1.74, -0.26, 0.13), (-1.58, -0.86, 0.13), (-1.98, -1.36, 0.13), (-1.92, -1.86, 0.13), (-1.56, -2.00, 0.17)], Vector((-0.94, -1.86, 0.26)), aim((0.96, -0.02, -0.06), (0.22, -0.25, 1)))
+    LOOK = ([(-2.05, -0.36, 0.13), (-1.84, -1.22, 0.13), (-1.28, -1.62, 0.15), (-1.02, -1.42, 0.62), (-0.92, -1.20, 1.18)], Vector((-0.50, -1.50, 1.44)), aim(px * 0.95 + rt * 0.10 + down * 0.42, px * 0.55 + up))
+    SPOT = ([(-2.05, -0.34, 0.13), (-1.82, -1.20, 0.13), (-1.20, -1.68, 0.18), (-0.90, -1.52, 0.80), (-0.66, -1.40, 1.44)], Vector((-0.16, -1.50, 1.70)), aim(rt * 0.80 + down * 0.62 + px * 0.25, px * 0.9 + up * 0.8))
+    WIND = ([(-2.04, -0.30, 0.13), (-1.78, -1.18, 0.13), (-1.02, -1.70, 0.22), (-0.46, -1.66, 1.20), (0.0, -1.62, 2.20)], HOLE + up * 0.98 - rt * 0.06, aim(down - rt * 0.10, px))
+    soft = lambda x: ease(x)
+    fall = lambda x: x * x
+    fast = lambda x: 1 - (1 - x) ** 3
+    over = lambda x: 1 + 2.4 * (x - 1) ** 3 + 1.4 * (x - 1) ** 2
+    STEPS = [(0.0, (IN[0], HOLE + up * 0.09, IN[2]), soft), (0.030, POP, fast), (0.125, FLAT, fall), (0.285, FLAT, soft), (0.360, LOOK, over), (0.440, LOOK, soft), (0.482, SPOT, soft), (0.500, SPOT, soft), (0.546, WIND, fast), (0.576, IN, fall), (1.0, IN, soft)]
+    PLUG = 0.576
+
+    def pose(u):
+        for (a, p, _), (b, q, how) in zip(STEPS, STEPS[1:]):
+            if u <= b:
+                k = how((u - a) / (b - a))
+                return [Vector(x).lerp(Vector(y), k) for x, y in zip(p[0], q[0])], p[1].lerp(q[1], k), p[2].slerp(q[2], min(1, max(0, k)))
+
+    def power(u):
+        """1 when the PC is on. It flickers as it comes on, and shivers just before the plug falls out."""
+        if u < 0.010:
+            return 1 - u / 0.010
+        if u < PLUG + 0.004:
+            return 0.0
+        f = int((u - PLUG - 0.004) * FRAMES)
+        return 0.12 if f in (2, 3, 6) else 1 - 0.45 * max(0, u - 0.93) / 0.07 * (0.5 + 0.5 * math.sin(u * 700))
+    speed = [math.exp(-(f / FRAMES) / 0.075) if f / FRAMES < PLUG else 1 - math.exp(-(f / FRAMES - PLUG) / 0.05) for f in range(FRAMES)]
+    total, spun, a = sum(speed), [], 0.0
+    for v in speed:                                            # whole turns, so the fans end where they began
+        spun.append(TAU * 4 * a / total)
+        a += v
+    GULPS = [PLUG + 0.015 + 0.075 * k for k in range(4)]       # power goes down the cable in lumps, like a snake that has eaten
+    TRIP = 0.17
+    coins = []
+    for _ in GULPS:
+        c = empty((0, 0, -9))
+        cyl(0.125, 0.035, (0, 0, 0), mat("#FFC52B", 0.18, 0.7, coat=0.8), 0.012, c, (math.pi / 2, 0, 0), 48)
+        for s in (-1, 1):
+            ring(0.095, 0.010, (0, 0.018 * s, 0), mat("#E89A12", 0.25, 0.7), c, (math.pi / 2, 0, 0))
+        coins.append(c)
+    zap = [(rnd.uniform(0, TAU), rnd.uniform(0.5, 1.15), rnd.uniform(0.5, 1.3), rnd.uniform(0.55, 1.0)) for _ in range(26)]
+    sparks = [box((0.10, 0.017, 0.017), (0, 0, -9), mat("#FFD85A", emit=20), 0) for _ in zap]
+    wave = flat_ring(0.40, 0.44, 0, mat("#FFC21F", emit=1.5))
+    thin = fades(wave, 0.40)
+    sky = [(l, l.energy) for l in bpy.data.lights if l.type == "AREA"]
+    import colorsys
+
+    def go(t):
+        u = (t + 0.525) % 1                                    # frame 66, the still picture, is when all is well
+        on, since = power(u), u - PLUG
+        ctrl, at, turn = pose(u)
+        hit = math.exp(-since / 0.030) if since >= 0 else 0.0  # the thump as it goes in
+        if 0.125 <= u < 0.225:                                 # two little bounces when it lands
+            x = (u - 0.125) / 0.05
+            hop = (0.24 if x < 1 else 0.07) * 4 * (x % 1) * (1 - x % 1)
+            at = at + up * hop
+            ctrl = ctrl[:3] + [ctrl[3] + up * hop * 0.35, ctrl[4] + up * hop * 0.8]
+            turn = turn @ Quaternion((0, 1, 0), 0.5 * hop)
+        if 0.330 < u < 0.52:                                   # looks about
+            k = math.sin((u - 0.330) / 0.19 * math.pi)
+            turn = Quaternion(up, 0.16 * k * math.sin((u - 0.330) * 75)) @ turn
+        if since > 0.02 and u < 0.93:                          # a happy wobble
+            k = min(1, (since - 0.02) / 0.05) * min(1, (0.93 - u) / 0.05)
+            ctrl[4] = ctrl[4] + (rt * math.sin(since * 60) + up * 0.6 * math.sin(since * 120)) * 0.055 * k
+            ctrl[3] = ctrl[3] + rt * 0.04 * k * math.sin(since * 60 + 1)
+        if u > 0.90:                                           # it's working itself loose
+            k = (u - 0.90) / 0.10
+            at = at + up * 0.09 * k * k + rt * 0.022 * k * math.sin(u * 640)
+            turn = Quaternion(px, 0.07 * k * math.sin(u * 640)) @ turn
+        nose = turn @ Vector((1, 0, 0))
+        lumps = [(1 - (u - g) / TRIP, math.sin(math.pi * (u - g) / TRIP) ** 0.5) for g in GULPS if 0 < u - g < TRIP]
+        cable([(-1.16, 0.60, 0.26), (-1.76, 0.42, 0.14)] + ctrl + [at - nose * 0.34, at],
+              lambda s: 1 + sum(0.85 * a * math.exp(-((s - c) / 0.030) ** 2) for c, a in lumps))
+        head.location, head.rotation_quaternion = at, turn
+        k = 1 + 0.10 * hit * math.cos(since * 110) if since >= 0 else 1
+        head.scale = (1 / k, k, k)
+        shock = max(0.0, 1 - u / 0.16)                         # big eyes when it pops out
+        cam = bpy.context.scene.camera
+        for i, (eye, dot, spot) in enumerate(eyes):
+            c = at + turn @ spot
+            if u < 0.13 or u > 0.90:
+                to = HOLE - up * 0.7 if u > 0.90 else cam.location
+            elif u < 0.30:
+                a = TAU * (u - 0.13) / 0.17 * 3 * (1 if i else -1)  # dizzy
+                to = c + (turn @ Vector((0.45 * math.cos(a), 0.45 * math.sin(a), 0.75)))
+            elif 0.455 < u < PLUG + 0.02:
+                to = HOLE - up * 0.7
+            else:
+                to = cam.location
+            d = (to - c).normalized()
+            face = turn @ Vector((0, 0, 1))                    # never look right through its own head
+            if d.dot(face) < 0.80:
+                side = (d - face * d.dot(face)).normalized()
+                d = face * 0.80 + side * 0.60
+            big, small = 1 + 0.28 * shock, 1 - 0.35 * shock
+            dot.location = c + d * (0.175 * big - 0.088 * small + 0.018)
+            dot.scale, eye.scale = (small,) * 3, (big,) * 3
+        grin.scale.x = lerp(-0.7, 1, ease(min(1, max(0, (u - 0.40) / 0.08)))) if u > 0.03 else lerp(0.1, -0.7, u / 0.03)
+        if u > 0.93:
+            grin.scale.x = lerp(1, 0.1, (u - 0.93) / 0.07)
+        # what the power does
+        for b, ph, much in lights:
+            b.inputs["Emission Color"].default_value = (*(lin(v) for v in colorsys.hsv_to_rgb((2 * t + ph) % 1, 0.82, 1)), 1)
+            b.inputs["Emission Strength"].default_value = much * on
+        rock.inputs["Base Color"].default_value = (0.55, 0.03, 0.02, 1)
+        rock.inputs["Emission Color"].default_value = (1, 0.10, 0.03, 1)
+        rock.inputs["Emission Strength"].default_value = 5 * on
+        inside.color = [lin(v) for v in colorsys.hsv_to_rgb((2 * t + 0.4) % 1, 0.55, 1)]
+        inside.energy = 85 * on
+        for o in rotors:
+            o.rotation_euler.x = spun[round(u * FRAMES) % FRAMES]
+        glass.inputs["Emission Color"].default_value = (*(lerp(a, b, on) for a, b in zip((0.010, 0.018, 0.024), (0.006, 0.36, 0.31))), 1)
+        glass.inputs["Emission Strength"].default_value = 1
+        for e, k in ((glad, on > 0.5), (sad, on <= 0.5)):
+            e.scale = (1, 1, 1) if k else (0.001,) * 3
+        glad.location.z = 0.86 + 0.018 * math.sin(TAU * 6 * t)
+        bright = 1 - 0.26 * (1 - ease(min(1, max(0, since / 0.03)))) if u > 0.02 else 1 - 0.26 * ease(u / 0.02)
+        for l, e in sky:
+            l.energy = e * bright
+        # the PC jumps as it wakes, and again for every lump of power that reaches it
+        beat = 0.0
+        for g, c in zip(GULPS, coins):
+            a = (u - g - TRIP) % 1
+            beat += math.exp(-a / 0.018) * math.sin(min(1, a / 0.018) * math.pi / 2)
+            a /= 0.20
+            if a >= 1:
+                c.location = (0, 0, -9)
+                continue
+            c.location = Vector((-0.20, 0.72, 1.98)).lerp(tin.location + up * 0.30, a) + up * 4 * 0.95 * a * (1 - a)
+            c.rotation_euler = (0, 0, math.atan2(px.y, px.x) + math.pi / 2 + TAU * 1.5 * a)
+            c.scale = (min(1, a / 0.12),) * 3
+        s = 0.030 * beat + 0.045 * hit * math.sin(since * 100)
+        pc.scale = (4.3 * (1 - 0.4 * s), 4.3 * (1 - 0.4 * s), 4.3 * (1 + s))
+        got = sum(math.exp(-((u - g - TRIP - 0.20) % 1) / 0.02) for g in GULPS)
+        tin.scale = (1 + 0.05 * got, 1 + 0.05 * got, 1 - 0.09 * got)
+        for i, e in enumerate(bits):                           # small things hop when it goes in
+            a = (since - 0.004 * (i % 3)) / 0.075
+            e.location.z = (0.05 if e is stick else 0.024) + (0.42 * (0.7 + 0.1 * (i % 4)) * a * (1 - a) if 0 < a < 1 else 0)
+        for o, (a0, vr, vz, life) in zip(sparks, zap):
+            a = since / (0.085 * life)
+            if not 0 <= a < 1:
+                o.location = (0, 0, -9)
+                continue
+            o.location = HOLE - up * 0.70 + Vector((math.cos(a0), math.sin(a0), 0)) * (0.30 + vr * a) + up * (vz * 2.4 * a * (1 - a))
+            o.rotation_euler = (0, -math.atan2(vz * 2.4 * (1 - 2 * a), vr), a0)
+            o.scale = (1.2 * (1 - 0.6 * a), 1 - a, 1 - a)
+        a = since / 0.085
+        wave.location = HOLE - up * 0.73 if 0 <= a < 1 else (0, 0, -9)
+        wave.scale = (1 + 2.0 * fast(min(1, max(0, a))),) * 3
+        thin(0.40 + 0.60 * min(1, max(0, a)))
+        cam.location.z += 0.05 * hit * math.sin(since * 190)
+        cam.rotation_euler.x += 0.0030 * hit * math.sin(since * 190)
+    ANIM.append(go)
+
+
 def hubicon():
     """The app icon (only rendered when asked for: --only hub-icon --still)."""
     box((4.5, 4.5, 0.75), (0, 0, -0.38), "#FF7A2B", 0.3)
@@ -2309,7 +2749,7 @@ WORLDS = {
     "mimi-100": mimi100, "mimi-200": mimi200, "open-road-city": openroad, "hypercar": hypercar,
     "blockcraft": blockcraft, "phone-drop-lab": phonedrop, "phone-tycoon": phonetycoon,
     "low-orbit": loworbit, "sports-arena": sports, "apex-rush": apex, "crossfire-arena": crossfire,
-    "cleared-to-land": airfield,
+    "cleared-to-land": airfield, "loose-cable": loosecable,
     "hub-icon": hubicon,
 }
 

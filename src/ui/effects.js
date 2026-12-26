@@ -79,11 +79,12 @@ const Effects = (() => {
     coins: (s, i, t) => { g.scale(Math.abs(Math.cos(t * 1.4 + i)) * 0.92 + 0.08, 1); disc(s * 0.8); g.fill(); g.globalCompositeOperation = 'destination-out'; g.lineWidth = s * 0.12; disc(s * 0.55); g.stroke(); },
     stars: (s) => { g.beginPath(); g.moveTo(0, -s * 0.7); g.quadraticCurveTo(0, 0, s * 0.7, 0); g.quadraticCurveTo(0, 0, 0, s * 0.7); g.quadraticCurveTo(0, 0, -s * 0.7, 0); g.quadraticCurveTo(0, 0, 0, -s * 0.7); g.fill(); },
     cubes: (s) => { const a = g.globalAlpha, w = s * 0.78, h = s * 0.45; [[1, [[0, -s * 0.9], [w, -h], [0, 0], [-w, -h]]], [0.72, [[-w, -h], [0, 0], [0, s * 0.9], [-w, h]]], [0.45, [[w, -h], [0, 0], [0, s * 0.9], [w, h]]]].forEach(([k, p]) => { g.globalAlpha = a * k; g.beginPath(); p.forEach(([x, y]) => g.lineTo(x, y)); g.closePath(); g.fill(); }); },
+    plugs: (s, i, t) => { rr(s * 1.05, s * 1.1, s * 0.32); g.fill(); for (const y of [-0.27, 0.27]) { g.beginPath(); g.roundRect(s * 0.5, s * y - s * 0.075, s * 0.5, s * 0.15, s * 0.05); g.fill(); } g.strokeStyle = g.fillStyle; g.lineWidth = s * 0.2; g.lineCap = 'round'; g.beginPath(); g.moveTo(-s * 0.5, 0); for (let k = 1; k <= 14; k++) g.lineTo(-s * (0.5 + k * 0.13), Math.sin(k * 0.62 + t * 2.4 + i) * s * 0.026 * k); g.stroke(); },
     sparks: (s) => { rr(s * 2.8, s * 0.14, s * 0.07); g.fill(); },
     balls: (s, i) => { disc(s * 0.62); g.fill(); g.globalCompositeOperation = 'destination-out'; g.lineWidth = s * 0.09; g.beginPath(); g.moveTo(-s, 0); g.quadraticCurveTo(0, (i % 2 ? 1 : -1) * s * 0.5, s, 0); g.moveTo(0, -s); g.lineTo(0, s); g.stroke(); },
   };
   // how each kind drifts: [x speed, y speed, spin]
-  const DRIFT = { dashes: [120, 55, 0], sparks: [330, 150, 0], clouds: [16, 0, 0], stars: [-7, 0, 0.1], notes: [10, 34, 0.7], leaves: [26, 30, 0.8], bolts: [0, -20, 0.15], confetti: [6, 36, 1], checks: [22, 10, 0.12], coins: [0, 32, 0], cubes: [8, -16, 0], balls: [12, 26, 0.7] };
+  const DRIFT = { dashes: [120, 55, 0], sparks: [330, 150, 0], clouds: [16, 0, 0], stars: [-7, 0, 0.1], notes: [10, 34, 0.7], leaves: [26, 30, 0.8], bolts: [0, -20, 0.15], confetti: [6, 36, 1], checks: [22, 10, 0.12], coins: [0, 32, 0], cubes: [8, -16, 0], balls: [12, 26, 0.7], plugs: [9, -15, 0.22] };
   const seed = (i, k) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
   // Drawn on their own little canvas, so holes punched in a shape don't show through others.
   let bits = [];

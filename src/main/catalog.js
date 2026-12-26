@@ -13,6 +13,15 @@ const GH = 'asherwin86';
 
 module.exports = [
   {
+    id: 'loose-cable', title: 'Loose Cable', by: 'owen', kind: 'app', genre: 'Building',
+    color: '#8E3A1E', accent: '#FFC24A', fx: 'plugs',
+    tagline: 'Fix PCs, build PCs and sell them in your own shop.',
+    about: 'Customers bring in PCs that won\'t start. Open them up, find the loose cable or the broken part, order a new one from made-up brands like Novaflare and Budgie, and get paid. Then take orders for whole PCs, open a shop floor where people walk in and buy the ones you built, and hire somebody to work at a second bench. It has real ray tracing you can switch off, and it saves by itself.',
+    controls: [['Walk', 'WASD or left stick'], ['Pick up, plug in, press', 'Left click or A'], ['Test a part', 'F or X'], ['Look closer', 'Right mouse or LT'], ['Hints on, off', 'H or Y'], ['Menu', 'Esc or Start']],
+    find: { exe: ['PcShop.exe'], prefer: '\\game\\pcshop.exe' },
+    get: { repo: `${GH}/owens-game-hub`, tag: 'game-downloads', asset: /^Loose-Cable-Windows\.zip$/ },
+  },
+  {
     id: 'cleared-to-land', title: 'Cleared to Land', by: 'owen', kind: 'web', genre: 'Flying',
     color: '#1B3F6B', accent: '#FFC51F', fx: 'clouds',
     tagline: 'Talk to the tower, fly between five islands and land it yourself.',

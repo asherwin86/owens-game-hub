@@ -53,6 +53,6 @@ The sounds and the icon are made with Python (`tools/make_sounds.py`, `tools/mak
 
 ## What some games need
 
-- Low Orbit: a 64-bit Windows PC with DirectX 12. Ray tracing needs a card that can do it, like an NVIDIA RTX or a newer AMD one, and can be switched off in the game's Options
+- Low Orbit and Loose Cable: a 64-bit Windows PC with DirectX 12. Ray tracing needs a card that can do it, like an NVIDIA RTX or a newer AMD one, and can be switched off in each game's Options
 - Traffic: nothing if you got it from the hub. The plain code needs Python with the add-ons in its `requirements.txt`
 - Roblox games: a Roblox account. They open in the Roblox app if it's installed, and in the web browser if it isn't
