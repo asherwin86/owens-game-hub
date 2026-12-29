@@ -1,0 +1,6 @@
+/* Only for the hub inside Little Games OS: the game that's open over the menu, and the way back. */
+#game { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 11; opacity: 0; pointer-events: none; background: #000; }
+#game.open { z-index: 20; opacity: 1; pointer-events: auto; }
+#back { position: fixed; top: 0; left: 50%; z-index: 21; transform: translate(-50%, -115%); transition: transform .25s; padding: 8px 20px 10px; border-radius: 0 0 16px 16px; background: #14161c; color: #fff; font-weight: 700; font-size: 15px; white-space: nowrap; }
+#back:hover, #back.show { transform: translate(-50%, 0); }
+.hint { margin: 10px 0 0; font-size: 17px; font-weight: 600; text-align: center; color: var(--accent-ink); opacity: .8; animation: fade .3s .7s both; }

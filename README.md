@@ -51,6 +51,10 @@ The sounds and the icon are made with Python (`tools/make_sounds.py`, `tools/mak
 
 `node tools/build_site.js sky-hop-party=<its Unity web build>` builds the "Play now" page into `dist/site` from the same list of games. Leave the Unity build out to keep the copy that's already online. `site/unity.html` is the loading screen Unity games get. The page's look is in `site`. What's online is the `gh-pages` branch.
 
+## The hub in Little Games OS
+
+`node tools/make_lga.js` makes `Owen's Game Hub.lga`, the hub as an app for Little Games OS with the games that run on a web page. It uses the same page as the Windows hub (`src/ui`), and `src/os/hub.js` does what Windows would do.
+
 ## What some games need
 
 - Low Orbit and Loose Cable: a 64-bit Windows PC with DirectX 12. Ray tracing needs a card that can do it, like an NVIDIA RTX or a newer AMD one, and can be switched off in each game's Options

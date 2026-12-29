@@ -24,7 +24,7 @@ const icon = (name) => {
 const ART = '../../assets/previews/';
 const DARK = '#14161c', LIGHT = '#ffffff';
 const WHO = { owen: 'Owen', jack: 'Jack', both: 'Owen and Jack' };
-let S = null;                 // latest state from the app
+let S = null;                 // latest state from the app. S.os: this is the version for Little Games OS (src/os)
 let pick = null;              // id of the game on show
 let filter = 'all', query = '', view = 'home', sheet = null, busy = false;
 const progress = {};          // id -> 0..1 while installing
@@ -70,9 +70,10 @@ const FILTERS = [
   ['all', 'All', () => true],
   ['owen', 'Owen', (g) => g.by !== 'jack'],
   ['jack', 'Jack', (g) => g.by !== 'owen'],
-  ['ready', 'Ready to play', (g) => g.ready],
+  ['ready', 'Ready to play', (g) => (S.os ? !g.online : g.ready)],
   ['roblox', 'Roblox', (g) => g.kind === 'roblox'],
 ];
+const filters = () => FILTERS.filter(([id, , test]) => id === 'all' || S.games.some(test));
 function shown() {
   const test = FILTERS.find((f) => f[0] === filter)[2];
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -95,7 +96,7 @@ function statusText(g) {
     if (S.scanning) return 'Looking for it on this computer…';
     return g.canInstall ? (g.needs ? `Not on this computer yet. It also needs ${g.needs}` : 'Not on this computer yet') : 'Not on this computer. If you have it, use the ⋯ button to show the hub where it is';
   }
-  const bits = [g.inBrowser ? 'Opens in your browser. You need a Roblox account' : g.kind === 'roblox' ? 'Plays in Roblox' : 'Already on this computer'];
+  const bits = [S.os ? (g.online ? 'Plays over the internet' : 'Works without internet') : g.inBrowser ? 'Opens in your browser. You need a Roblox account' : g.kind === 'roblox' ? 'Plays in Roblox' : 'Already on this computer'];
   if (g.stats?.seconds > 0) bits.push(`played for ${minutes(g.stats.seconds)}`);
   if (g.stats?.last) bits.push(`last opened ${ago(g.stats.last)}`);
   return bits.join(', ');
@@ -112,11 +113,11 @@ function action(g) {
 // ---------------------------------------------------------------- drawing the main screen
 function fitTitle() {
   const h = $('title');
-  const room = h.parentElement.clientWidth;
-  const tall = Math.max(90, $('home').clientHeight * 0.36);
+  const home = $('home').clientHeight, tall = Math.max(90, home * 0.36);
+  const tooBig = () => h.scrollWidth > h.clientWidth + 1 || h.offsetHeight > tall || h.parentElement.offsetHeight > home;
   let size = Math.min(118, innerWidth * 0.073);
   h.style.fontSize = size + 'px';
-  for (let i = 0; i < 40 && (h.scrollWidth > room + 1 || h.offsetHeight > tall); i++) h.style.fontSize = (size *= 0.95) + 'px';
+  while (size > 30 && tooBig()) h.style.fontSize = (size *= 0.95) + 'px';
 }
 function paintButton() {
   const g = game(), a = action(g), b = $('launch');
@@ -197,7 +198,7 @@ function paintLists() {
   paintPicked();
 }
 function paintChips() {
-  $('chips').replaceChildren(...FILTERS.map(([id, name]) => el('button', { 'aria-pressed': String(filter === id), on: { click: () => setFilter(id) } }, name)));
+  $('chips').replaceChildren(...filters().map(([id, name]) => el('button', { 'aria-pressed': String(filter === id), on: { click: () => setFilter(id) } }, S.os && id === 'ready' ? 'Works offline' : name)));
 }
 function setFilter(id) {
   filter = id;
@@ -336,7 +337,9 @@ const HOW = { chosen: 'You picked this', installed: 'Found in Windows\' installe
 function openOptions() {
   const g = game();
   const rows = [line('Made by', 'Shows under the game and in the Owen and Jack filters', seg('Made by', g.by, [['owen', 'Owen'], ['jack', 'Jack'], ['both', 'Both']], (v) => hub.maker(g.id, v)))];
-  if (g.how === 'inside') {
+  if (S.os) {
+    rows.push(g.online ? line('Plays over the internet', 'To come back to the hub, hold Ctrl and press W') : line('Inside this app', 'It works without internet. To come back to the hub, press F10'));
+  } else if (g.how === 'inside') {
     rows.push(line('Comes with the hub', 'It\'s always here, and it updates when the hub does', small('Open folder', () => hub.openFolder(g.id))));
   } else if (g.kind !== 'roblox') {
     rows.push(line(g.ready ? 'Where it is' : 'Not found yet', g.ready ? `${g.path}` : 'If it\'s on this computer, show the hub where', el('div', { class: 'seg' }, small('Change', () => locate(g.id)))));
@@ -373,7 +376,7 @@ function openSettings() {
     el('h3', {}, 'Sound'),
     line('Sound effects', null, flip('Sound effects', s.sound, set('sound'))),
     line('Volume', null, vol),
-    el('h3', {}, 'When a game starts'),
+    ...(S.os ? [] : [el('h3', {}, 'When a game starts'),
     line('The hub should', null, seg('When a game starts', s.onLaunch, [['minimise', 'Get out of the way'], ['stay', 'Stay open'], ['close', 'Close']], set('onLaunch'))),
     line('Make every game full screen', 'Once it has loaded. Alt+F4 closes a game. In Roblox games, press F11 instead', flip('Make every game full screen', s.fullGames, set('fullGames'))),
     line('Open the hub when Windows starts', null, flip('Open the hub when Windows starts', s.startWithWindows, set('startWithWindows'))),
@@ -382,7 +385,7 @@ function openSettings() {
     ...s.folders.map((f) => line('Also looks in', f, small('Remove', () => hub.removeFolder(f)))),
     line('Look somewhere else too', 'Add a folder where you keep games', small('Add folder', () => hub.addFolder())),
     line('New games go in', s.gamesDir, small('Change', () => hub.gamesDir())),
-    line('Python', s.python || 'Picked automatically. Traffic uses it to run', small('Change', () => hub.python())),
+    line('Python', s.python || 'Picked automatically. Traffic uses it to run', small('Change', () => hub.python()))]),
     ...(hidden.length ? [el('h3', {}, 'Hidden games'), ...hidden.map((g) => line(g.title, null, small('Show again', () => hub.hide(g.id, false))))] : []),
     el('h3', {}, 'About'),
     line('Play times', 'How long and how often you\'ve played', small('Reset', (e) => {
@@ -393,6 +396,7 @@ function openSettings() {
       line('Keep the hub up to date', 'New versions go in when you close the hub', flip('Keep the hub up to date', s.updates, set('updates'))),
       line(`Version ${S.version}`, updateText(), S.update.step === 'ready' ? small('Restart now', () => hub.restartUpdate()) : small('Check now', () => hub.checkUpdate())),
     ] : []),
+    S.os && line('More games', `${S.more} more games by Owen and Jack need Windows or Roblox. They're in the hub for Windows`),
     line('Owen\'s Game Hub', `${S.update ? '' : `Version ${S.version}. `}Little worlds made in Blender, sounds made in Python.`, el('span')),
   ], true);
 }
@@ -468,7 +472,7 @@ function pads(now) {
   else if (view === 'all' && keys.up) step(-columns()); else if (view === 'all' && keys.down) step(columns());
   else if (keys.a) act(); else if (keys.b && view === 'all') setView('home');
   else if (keys.x) setView(view === 'all' ? 'home' : 'all'); else if (keys.y) openHelp(); else if (keys.start) openSettings();
-  else if (keys.lb || keys.rb) { const i = FILTERS.findIndex((f) => f[0] === filter); setFilter(FILTERS[(i + (keys.rb ? 1 : FILTERS.length - 1)) % FILTERS.length][0]); }
+  else if (keys.lb || keys.rb) { const f = filters(), i = f.findIndex((x) => x[0] === filter); setFilter(f[(i + (keys.rb ? 1 : f.length - 1)) % f.length][0]); }
 }
 requestAnimationFrame(pads);
 
@@ -523,5 +527,6 @@ hub.on('ended', ({ id, crashed, tail }) => { if (crashed) oops(`${game(id).title
   const start = s.games.find((g) => g.id === s.last && !g.hidden) || s.games.find((g) => !g.hidden) || s.games[0];
   choose(start.id, [0.7, 0.45]);
   paintLists();
+  new ResizeObserver(() => { if (view === 'home') fitTitle(); }).observe($('home')); // the row of games can change height while its pictures load
   Sound('welcome');
 })();

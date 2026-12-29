@@ -32,9 +32,9 @@ module.exports = [
   {
     id: 'low-orbit', title: 'Low Orbit', by: 'owen', kind: 'app', genre: 'Driving',
     color: '#141E3E', accent: '#FF7A1F', fx: 'stars',
-    tagline: 'Race five rivals, or get lost in 110 km of neon streets.',
-    about: 'A city in space at night, with real ray tracing: the shops, signs and lamps all shine in the wet road and on your paint. Race three laps against Nova, Comet, Blaze, Luna and Rocket, over jumps and past a ringed planet. Or just drive: 110 km of streets full of taxis and vans, from the towers of Downtown to the hills of The Heights, with a map so you never get lost. A benchmark tells you how well your computer handles ray tracing.',
-    controls: [['Drive', 'WASD or triggers and left stick'], ['Slide', 'Space or A'], ['Back to the road', 'R or Y'], ['Pause and map', 'Esc or Start']],
+    tagline: 'Drive a space car through the city, then launch it to other planets.',
+    about: 'A city in space at night, with real ray tracing, and a car with rockets on the back. Launch off any road, drift between the stars and land on ten worlds, from the craters of the Moon to the Great Red Spot on Jupiter. Fly between the blocks of ice in Saturn\'s rings, and watch your fuel: it burns faster the further out you go. Back home there are 110 km of neon streets, and races against Nova, Comet, Blaze, Luna and Rocket.',
+    controls: [['Drive', 'WASD or triggers and left stick'], ['Launch, go up', 'E or RB'], ['Go down, land', 'Q or LB'], ['Point the nose', 'Arrows or left stick'], ['Slide, drift', 'Space or A'], ['Fuel on, off', 'F or D-pad up'], ['Back to the city', 'R or Y'], ['Pause and map', 'Esc or Start']],
     find: { exe: ['OwenCarGame.exe'], prefer: 'low orbit' },
     get: { repo: `${GH}/owens-game-hub`, tag: 'game-downloads', asset: /^Low-Orbit-Windows\.zip$/ },
   },

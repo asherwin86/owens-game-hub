@@ -2126,7 +2126,7 @@ def airfield():
 def space_car(paint):
     """The car from Low Orbit itself, made toy size. Returns it, its body and its wheels."""
     looks = {"Paint": mat(paint, 0.22, 0.35, coat=1.0), "Glass": mat("#0B0E16", 0.05, 0.0, coat=1.0), "Carbon": mat("#1B1D24", 0.4, 0.2), "Black": mat("#0A0B0E", 0.6), "HeadLight": mat("#EAF4FF", emit=9),
-             "TailLight": mat("#FF2A1A", emit=7), "Tyre": mat("#15161A", 0.8), "Rim": mat("#C9CED8", 0.25, 0.9), "Brake": mat("#8B93A3", 0.35, 0.8), "Caliper": mat("#FFB01F", 0.4)}
+             "TailLight": mat("#FF2A1A", emit=7), "Tyre": mat("#15161A", 0.8), "Rim": mat("#C9CED8", 0.25, 0.9), "Brake": mat("#8B93A3", 0.35, 0.8), "Caliper": mat("#FFB01F", 0.4), "Jet": mat("#9CD2FF", emit=14), "Flame": mat("#8CC4FF", emit=11)}
 
     def bring(name, parent):
         bpy.ops.object.select_all(action="DESELECT")
@@ -2141,6 +2141,12 @@ def space_car(paint):
     car, lift = empty(), empty()
     lift.parent = car
     bring("SM_Car_Body", lift)
+    bring("SM_Car_Rockets", lift)
+    fire = []
+    for s in (-1, 1):
+        f = bring("SM_Car_Flame", lift)
+        f.location = (-2.36, 0.60 * s, 1.07)
+        fire.append(f)
     wheels, first = [], None
     for x, y, r in ((1.36, 0.835, 0.345), (1.36, -0.835, 0.345), (-1.32, 0.825, 0.36), (-1.32, -0.825, 0.36)):
         hub = empty((x, y, r), car)
@@ -2153,7 +2159,7 @@ def space_car(paint):
             bpy.context.scene.collection.objects.link(w)
             w.parent = hub
         wheels.append((w, 1 if y > 0 else -1))
-    return car, lift, wheels
+    return car, lift, wheels, fire
 
 
 def loworbit():
@@ -2164,7 +2170,7 @@ def loworbit():
     box((4.6, 0.05, 0.10), (0, Y + 0.80, 0.05), mat("#22D3FF", emit=5), 0)
     for x in (-2.0, 0.35, 0.95, 1.55, 2.1):
         box((0.3, 0.035, 0.008), (x, Y, 0.043), "#E9EDF5", 0)
-    X0, X1, HI, C = -1.35, -0.5, 0.33, 1.6                      # the ramp
+    X0, X1, HI, C = 0.30, 1.15, 0.33, 1.6                       # the ramp
     n, half = 24, 0.62
     v = [(lerp(X0, X1, i / n), Y + s * half, z) for i in range(n + 1) for s in (-1, 1) for z in (0.04, 0.045 + HI * (i / n) ** C)]
     f = []
@@ -2223,7 +2229,7 @@ def loworbit():
     half_way = nt.nodes.new("ShaderNodeMapRange")
     half_way.inputs[1].default_value, half_way.inputs[2].default_value = -0.70, 0.80
     L.new(add.outputs[0], half_way.inputs[0]); L.new(half_way.outputs[0], ramp.inputs[0])
-    bands = ["#E9B982", "#D98A4E", "#F2D2A2", "#3F9DB8", "#F0C68C", "#C9683A", "#F5DDB4", "#4FB3C6", "#E3A868", "#F2CF9C"]
+    bands = ["#C99B5B", "#E8CB90", "#D3A566", "#F4E0B0", "#C08A4A", "#EFD59C", "#DDB673", "#F6E6BD", "#C7954F", "#E6C584"]
     while len(ramp.color_ramp.elements) < len(bands):
         ramp.color_ramp.elements.new(0.5)
     for i, e in enumerate(ramp.color_ramp.elements):
@@ -2233,59 +2239,60 @@ def loworbit():
     b.inputs["Emission Strength"].default_value, b.inputs["Roughness"].default_value = 0.28, 0.6
     sph.data.materials.clear()
     sph.data.materials.append(m)
-    for r0, r1, c in ((0.94, 1.06, "#CDB99A"), (1.09, 1.24, "#EADCC2"), (1.27, 1.33, "#A8977C"), (1.36, 1.47, "#D8C6A6")):
-        q = flat_ring(r0, r1, 0, mat(c, 0.6, emit=0.35))
-        q.parent = planet
+    for r0, r1, c in ((1.03, 1.055, "#C9B48A"), (1.13, 1.142, "#E9DDBF"), (1.22, 1.262, "#B7A27A"), (1.345, 1.36, "#D8C8A2"), (1.47, 1.50, "#A8966F")):   # Saturn's rings: thin lines of dust, and blocks of ice going round between them
+        flat_ring(r0, r1, 0, mat(c, 0.6, emit=0.25)).parent = planet
+    ice, going, dice = (mat("#CFEBF8", 0.12, coat=1.0), mat("#F2FAFD", 0.2, coat=0.8), mat("#9CCBE2", 0.15, coat=1.0)), empty((0, 0, 0), planet), random.Random(8)
+    for k in range(26):                                        # a twelfth of the ring, twelve times: turn it by a twelfth and it looks the same again
+        rad, ang, size = dice.uniform(0.98, 1.56), dice.uniform(0, TAU / 12), dice.uniform(0.034, 0.088)
+        one = box((size, size * dice.uniform(0.6, 1), size * dice.uniform(0.5, 0.9)), (0, 0, 0), ice[k % 3], size * 0.16)
+        spots = [(rad * math.cos(ang + TAU * j / 12), rad * math.sin(ang + TAU * j / 12), dice.uniform(-0.02, 0.02)) for j in range(12)]
+        level, turn = spots[0][2], [dice.uniform(0, TAU) for _ in range(3)]
+        for j, (x, y, _) in enumerate(spots):
+            o = one if j == 0 else one.copy()
+            if j:
+                bpy.context.scene.collection.objects.link(o)
+            o.parent, o.location, o.rotation_euler = going, (x, y, level), (turn[0], turn[1], turn[2] + TAU * j / 12)
+    ANIM.append(lambda t: setattr(going, "rotation_euler", (0, 0, TAU / 12 * t)))
     planet.scale = (0.86,) * 3
     ANIM.append(lambda t: (setattr(planet, "location", (-0.62, 1.95, 2.24 + 0.05 * math.sin(TAU * t))), setattr(planet, "rotation_euler", (0.42 + 0.03 * math.sin(TAU * t + 1), 0.30 + 0.03 * math.sin(TAU * t), 0))))
-    K, LAND, AIR = 0.285, 1.18, 0.60
-    cars = [(*space_car(c), ph) for c, ph in (("#FF4A14", 0.0), ("#1F86FF", 0.5))]
-    sp = [(rnd.uniform(-0.45, 0.35), rnd.uniform(-0.24, 0.24), rnd.uniform(0.25, 0.9), rnd.uniform(-0.5, 0.5), rnd.uniform(0.3, 1.0), rnd.uniform(0.55, 1.0)) for _ in range(30)]
-    sparks = [[box((0.085, 0.012, 0.012), (0, 0, -9), mat("#FFC04A", emit=22), 0) for _ in sp] for _ in cars]
+    # up the ramp, off into space, round behind Saturn, and back down onto the road
+    K, way = 0.285, [Vector(p) for p in ((-1.62, Y, 0.045), (-0.80, Y, 0.045), (0.20, Y, 0.045), (0.76, Y, 0.165), (1.14, Y, 0.375), (1.98, -0.55, 0.98), (2.36, 0.35, 1.70), (1.58, 1.62, 2.44), (0.46, 2.62, 2.80), (-0.72, 3.00, 2.58),
+                                         (-1.94, 2.14, 2.10), (-2.44, 0.92, 1.48), (-2.50, -0.18, 0.80), (-2.20, -0.60, 0.20))]
+    line, n = [], len(way)
+    for i in range(1400):
+        x = i / 1400 * n
+        k, u = int(x), x % 1
+        a, b, d, e = (way[(k + j) % n] for j in (-1, 0, 1, 2))
+        line.append(0.5 * (2 * b + (d - a) * u + (2 * a - 5 * b + 4 * d - e) * u * u + (3 * b - 3 * d + e - a) * u ** 3))
+    far = [0.0]
+    for i in range(1400):
+        far.append(far[-1] + (line[(i + 1) % 1400] - line[i]).length)
 
-    def height(x):
-        if x < X1:
-            return up(x) - 0.045, 0.0
-        if x < LAND:
-            p = (x - X1) / (LAND - X1)
-            return HI * (1 - p) + 4 * AIR * p * (1 - p), 1.0
-        return 0.0, 0.0
+    def spot(u):
+        """Where a car is after this much of the trip."""
+        import bisect
+        d = (u % 1) * far[-1]
+        i = min(bisect.bisect_right(far, d) - 1, 1399)
+        return line[i].lerp(line[(i + 1) % 1400], (d - far[i]) / max(far[i + 1] - far[i], 1e-9))
+    cars = [(*space_car(c), ph) for c, ph in (("#FF4A14", 0.0), ("#1F86FF", 0.5))]
 
     def go(t):
-        jolt = 0.0
-        for (car, lift, wheels, ph), bits in zip(cars, sparks):
-            u = (t + ph) % 1
-            x = lerp(-2.75, 2.75, u)
-            z, flying = height(x)
-            if flying:
-                p = (x - X1) / (LAND - X1)
-                nose = lerp(0.40, -0.20, ease(p))
-            else:
-                zf, zr = (height(x + d)[0] if x + d < X1 else z for d in (0.36, -0.36))
-                nose = math.atan2(zf - zr, 0.72) if x < X1 else 0.0
-                z = (zf + zr) / 2 if x < X1 else z
-            since = (x - LAND) / 5.5                           # how long ago it landed, as a part of the loop
-            thud = math.exp(-since / 0.035) if since >= 0 else 0.0
-            car.location, car.rotation_euler = (x, Y, 0.045 + z), (0, -nose, 0)
-            k = max(0.001, min(1, ease(min(1, u * 9)), ease(min(1, (1 - u) * 9)))) * K
-            car.scale = (k, k, k)
-            lift.location.z = -0.16 * thud * math.cos(since * 95) + (0.05 if flying else 0)
-            lift.rotation_euler.y = 0.05 * thud * math.sin(since * 95)
+        for car, lift, wheels, fire, ph in cars:
+            u = t + ph
+            p, q0, q1 = spot(u), spot(u - 0.012), spot(u + 0.012)
+            high = seg(p.z, 0.30, 0.75)                        # 0 on its wheels, 1 flying
+            nose, bend = (q1 - q0).normalized(), (q0 + q1 - 2 * p) * 260
+            z = (Vector((0, 0, 1)) + bend * high * 0.55).normalized()
+            z = (z - nose * z.dot(nose)).normalized()
+            car.rotation_mode = "QUATERNION"
+            car.rotation_quaternion = Matrix((nose, z.cross(nose), z)).transposed().to_quaternion()
+            car.location, car.scale = p, (K,) * 3
             for w, s in wheels:
                 w.rotation_euler.y = s * TAU * 14 * t
-            jolt += thud * math.sin(since * 190)
-            for o, (dx, dy, vz, vy, vx, life) in zip(bits, sp):
-                a = since / (0.115 * life)
-                if not 0 <= a < 1:
-                    o.location = (0, 0, -9)
-                    continue
-                o.location = (LAND + dx + vx * a * 0.9, Y + dy + vy * a * 0.6, 0.06 + vz * 1.5 * a * (1 - a))
-                o.rotation_euler = (0, -math.atan2(vz * (1 - 2 * a), vx), math.atan2(vy, vx))
-                o.scale = (1 - a * 0.7, 1 - a, 1 - a)
-        cam = bpy.context.scene.camera                         # the whole picture shakes when one lands, like in the game
-        cam.location.z += 0.085 * jolt
-        cam.rotation_euler.y += 0.010 * jolt
-        cam.rotation_euler.x += 0.004 * jolt
+                w.parent.rotation_euler.x = math.pi / 2 * high * (1 if s > 0 else -1)
+            for f in fire:
+                long = max(0.001, high * (2.3 + 0.35 * math.sin(TAU * 21 * t + ph * 5)))
+                f.scale = (long, 0.30 * min(1, high * 3 + 0.001), 0.30 * min(1, high * 3 + 0.001))
     ANIM.append(go)
 
 

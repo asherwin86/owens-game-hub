@@ -164,4 +164,4 @@ body.starting.plain :is(.bar, .shelf, #home, #all) { opacity: 0; transform: none
 
 @media (max-width: 1120px) { .about { font-size: 15px; } .pad { display: none; } }
 @media (max-height: 720px) { .about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } h1 { font-size: min(84px, 7vh); margin-bottom: 8px; } .row { padding-top: 58px; } .tile .face { height: 62px; } .tile .toy { height: 100px; } .launch, .second, .icon.big { min-height: 54px; } .icon.big { height: 54px; } .actions { margin-top: 14px; } .status { margin-top: 8px; } }
-@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: .01s !important; animation-delay: 0s !important; transition-duration: .01s !important; } }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: .01s !important; animation-delay: 0s !important; transition-duration: .01s !important; } #title { transition: none !important; } }

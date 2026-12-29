@@ -290,3 +290,10 @@ test('a game that comes with the hub never loses its save', () => {
   assert.deepStrictEqual(fs.readdirSync(dir), ['g.old.json'], 'no leftovers');
   const stuck = put(tmp(), 'a-file'), full = new Saves(path.join(stuck, 'saves')); const warn = console.warn; console.warn = () => {}; assert.strictEqual(full.keep('g', '{}'), false, 'a folder it cannot write to is not a crash'); console.warn = warn;
 });
+
+test('the version for Little Games OS answers everything the page asks', () => {
+  const page = fs.readFileSync(path.join(__dirname, '../src/ui/app.js'), 'utf8'), os = fs.readFileSync(path.join(__dirname, '../src/os/hub.js'), 'utf8');
+  const asked = new Set([...page.matchAll(/\bhub\.(\w+)\(/g)].map((m) => m[1]));
+  assert.ok(asked.size > 15);
+  for (const name of asked) assert.match(os, new RegExp(`\\b${name}: `), `src/os/hub.js has no ${name}`);
+});
